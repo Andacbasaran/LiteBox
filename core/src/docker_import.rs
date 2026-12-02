@@ -3,7 +3,7 @@ use crate::config::{
     MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig,
     RedisConfig,
 };
-use crate::detect::{find_mysql_client, find_postgres_bin_dir};
+use crate::detect::{detect_redis, find_mysql_client, find_postgres_bin_dir, install_formula};
 use crate::metrics::detect_host_vm_usage;
 use crate::services::start_project;
 use anyhow::{bail, Context, Result};
@@ -752,6 +752,13 @@ pub fn migrate_from_docker(
     // 3. Start migrated projects in LiteBox & import SQL dumps
     let mut started_ids: Vec<String> = Vec::new();
     let mut db_imported: Vec<String> = Vec::new();
+
+    // Auto-install Redis via Homebrew if any migrated project needs it and it's missing
+    if start_after && chosen.iter().any(|c| c.config.redis.enabled) && !detect_redis().installed {
+        if let Err(e) = install_formula("redis") {
+            warnings.push(format!("Redis otomatik kurulamadı: {}", e));
+        }
+    }
 
     if start_after {
         for cand in &chosen {

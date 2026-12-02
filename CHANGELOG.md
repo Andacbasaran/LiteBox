@@ -2,6 +2,14 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.5.3] - 2026-12-03
+
+### Fixed
+- **Preserve PHP Extensions (`-d` instead of `-c`):** Stopped overriding Homebrew's `php.ini` with `-c` so PECL extensions (`redis`, `imagick`, `xdebug`, etc.) always stay loaded.
+- **Nginx-Compatible PHP Router (`router.php`):** Automatically generates a clean front-controller router (`try_files $uri $uri/ /index.php`) when `index.php` exists.
+- **Homebrew 5 Non-Interactive Installs:** Passes `HOMEBREW_NO_ASK=1` and `--yes` to `brew install` so 1-click installs never hang on `[y/n]`.
+- **Auto-Install Missing Redis on Migration:** Automatically installs `redis` via Homebrew if a migrated Docker/OrbStack project requires it.
+
 ## [0.5.0] - 2026-12-02
 
 ### Added

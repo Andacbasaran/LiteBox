@@ -137,19 +137,6 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     })?;
 
     let lfile = log_file(&dirs.logs_dir, "php");
-    let ini_path = dirs.php_dir.join("php.ini");
-    let ini_content = format!(
-        "memory_limit = {}\n\
-         display_errors = On\n\
-         error_reporting = E_ALL\n\
-         log_errors = On\n\
-         error_log = {}\n\
-         upload_max_filesize = 64M\n\
-         post_max_size = 64M\n",
-        project.php.memory_limit,
-        lfile.display()
-    );
-    fs::write(&ini_path, ini_content)?;
 
     let root = PathBuf::from(&project.path);
     let docroot = if let Some(ref custom) = project.php.docroot {
@@ -165,16 +152,38 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
         root.clone()
     };
 
+    // Generate Nginx-compatible router.php (try_files $uri $uri/ /index.php) when index.php exists
+    let router_path = dirs.php_dir.join("router.php");
+    let use_router = docroot.join("index.php").is_file();
+    if use_router {
+        let router_code = r#"<?php
+$uri = urldecode(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
+$docroot = $_SERVER['DOCUMENT_ROOT'];
+if ($uri !== '/' && is_file($docroot . $uri)) {
+    return false;
+}
+require $docroot . '/index.php';
+"#;
+        fs::write(&router_path, router_code)?;
+    }
+
+    // Use -d flags instead of -c so Homebrew's php.ini and all PECL extensions (redis, imagick, etc.) stay loaded!
     let addr = format!("127.0.0.1:{}", project.php.port);
     let pid = if project.php.port < 1024 {
-        // Privileged port (<1024) on macOS: request native administrator privilege via osascript
+        let router_arg = if use_router {
+            format!(" '{}'", router_path.display().to_string().replace('\'', "'\\''"))
+        } else {
+            String::new()
+        };
         let sh_cmd = format!(
-            "cd '{}' && nohup '{}' -c '{}' -S '{}' -t '{}' >> '{}' 2>&1 </dev/null & echo $!",
+            "cd '{}' && nohup '{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!",
             root.display().to_string().replace('\'', "'\\''"),
             php_bin.display().to_string().replace('\'', "'\\''"),
-            ini_path.display().to_string().replace('\'', "'\\''"),
+            project.php.memory_limit,
+            lfile.display().to_string().replace('\'', "'\\''"),
             addr,
             docroot.display().to_string().replace('\'', "'\\''"),
+            router_arg,
             lfile.display().to_string().replace('\'', "'\\''"),
         );
         let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
@@ -200,13 +209,26 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
             .ok_or_else(|| anyhow::anyhow!("Port {} başlatıldı ancak PID okunamadı", project.php.port))?
     } else {
         let mut cmd = Command::new(&php_bin);
-        cmd.arg("-c")
-            .arg(&ini_path)
+        cmd.arg("-d")
+            .arg(format!("memory_limit={}", project.php.memory_limit))
+            .arg("-d")
+            .arg("display_errors=On")
+            .arg("-d")
+            .arg("log_errors=On")
+            .arg("-d")
+            .arg(format!("error_log={}", lfile.display()))
+            .arg("-d")
+            .arg("upload_max_filesize=64M")
+            .arg("-d")
+            .arg("post_max_size=64M")
             .arg("-S")
             .arg(&addr)
             .arg("-t")
-            .arg(&docroot)
-            .current_dir(&root);
+            .arg(&docroot);
+        if use_router {
+            cmd.arg(&router_path);
+        }
+        cmd.current_dir(&root);
         spawn_detached(cmd, &lfile)?
     };
 

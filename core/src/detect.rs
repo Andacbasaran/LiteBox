@@ -370,7 +370,10 @@ pub fn install_formula(formula: &str) -> Result<String> {
         bail!("Unsupported Homebrew formula: {}", formula);
     }
     let brew = find_brew().ok_or_else(|| anyhow::anyhow!("Homebrew is not installed"))?;
-    let output = Command::new(brew).args(["install", formula]).output()?;
+    let output = Command::new(brew)
+        .env("HOMEBREW_NO_ASK", "1")
+        .args(["install", "--yes", formula])
+        .output()?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {
