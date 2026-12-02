@@ -176,7 +176,7 @@ require $docroot . '/index.php';
             String::new()
         };
         let sh_cmd = format!(
-            "cd '{}' && nohup '{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!",
+            "cd '{}' && ('{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!)",
             root.display().to_string().replace('\'', "'\\''"),
             php_bin.display().to_string().replace('\'', "'\\''"),
             project.php.memory_limit,
