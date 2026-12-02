@@ -9,7 +9,7 @@ struct NewProjectSheet: View {
 
     @State private var name = ""
     @State private var path = ""
-    @State private var autoSleepMinutes = 30
+    @State private var autoSleepMinutes = 0
 
     @State private var phpEnabled = true
     @State private var phpVersion = "auto"
@@ -81,11 +81,11 @@ struct NewProjectSheet: View {
                         TextField("Proje Klasörü", text: $path)
                         Button("Seç...") { pickFolder() }
                     }
-                    Picker("Otomatik Uyku (Auto-Sleep)", selection: $autoSleepMinutes) {
-                        Text("Kapalı").tag(0)
-                        Text("15 dakika sonra 0 MB").tag(15)
-                        Text("30 dakika sonra 0 MB (Önerilen)").tag(30)
-                        Text("60 dakika sonra 0 MB").tag(60)
+                    Picker("Otomatik Uyku (Opsiyonel)", selection: $autoSleepMinutes) {
+                        Text("Kapalı (Varsayılan)").tag(0)
+                        Text("15 dakika sonra").tag(15)
+                        Text("30 dakika sonra").tag(30)
+                        Text("60 dakika sonra").tag(60)
                     }
                 }
 

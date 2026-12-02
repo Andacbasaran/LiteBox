@@ -240,7 +240,7 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
         id: slugify(&project_name),
         name: project_name,
         path: project_dir.to_string_lossy().to_string(),
-        auto_sleep_minutes: 30,
+        auto_sleep_minutes: 0,
         php,
         mysql,
         postgres,

@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
     @Published var showingNewProjectSheet: Bool = false
     @Published var editingProject: ProjectConfig?
     @Published var ramHistory: [RamSample] = []
+    @AppStorage("autoSleepEnabled") var autoSleepEnabled: Bool = false
 
     private var pollTask: Task<Void, Never>?
     private var tickCounter: Int = 0
@@ -66,8 +67,8 @@ final class AppState: ObservableObject {
                 if !self.isBusy {
                     await self.refreshStatus()
                     self.tickCounter += 1
-                    // Run auto-sleep check every ~30 seconds
-                    if self.tickCounter % 10 == 0 {
+                    // Run auto-sleep check only when explicitly enabled in Settings
+                    if self.autoSleepEnabled && self.tickCounter % 10 == 0 {
                         _ = try? await CoreBridge.shared.runRaw(["sleep-check"])
                     }
                 }

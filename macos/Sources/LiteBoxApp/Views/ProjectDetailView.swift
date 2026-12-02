@@ -147,13 +147,14 @@ struct ProjectDetailView: View {
             )
             Divider().frame(height: 70)
             VStack(spacing: 6) {
-                Image(systemName: project.config.auto_sleep_minutes > 0 ? "moon.zzz.fill" : "moon.zzz")
+                let sleepActive = appState.autoSleepEnabled && project.config.auto_sleep_minutes > 0
+                Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
                     .font(.system(size: 26))
-                    .foregroundStyle(project.config.auto_sleep_minutes > 0 ? Color.indigo : Color.secondary)
+                    .foregroundStyle(sleepActive ? Color.indigo : Color.secondary)
                     .frame(height: 64)
                 Text("Otomatik Uyku")
                     .font(.callout.weight(.medium))
-                Text(project.config.auto_sleep_minutes > 0 ? "\(project.config.auto_sleep_minutes) dk sonra" : "Kapalı")
+                Text(sleepActive ? "\(project.config.auto_sleep_minutes) dk sonra" : "Kapalı")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

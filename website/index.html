@@ -749,7 +749,7 @@
         <article class="b-card wide">
           <div class="b-num">0 MB</div>
           <h3 data-i18n="b1_t">Kullanılmadığında sıfır bellek</h3>
-          <p data-i18n="b1_d">Auto-Sleep ile kullanılmayan projeler 15, 30 veya 60 dakika sonra otomatik kapanır. Arka planda bekleyen Linux sanal makinesi yok.</p>
+          <p data-i18n="b1_d">Projeyi durdurduğun an RAM sıfırlanır. Arka planda bekleyen Linux sanal makinesi yok; istersen Ayarlar'dan opsiyonel Auto-Sleep de açabilirsin.</p>
         </article>
         <article class="b-card wide">
           <div class="b-num" style="color:var(--accent);">1 Tık</div>
@@ -858,7 +858,7 @@ cd LiteBox &amp;&amp; ./scripts/build-app.sh</code></pre>
         hero_meta: "Apple Silicon · Sadece 926 KB · MIT Açık Kaynak",
         g_ram: "Canlı Bellek", g_ssd: "İzole SSD", g_svc: "Aktif Servis",
         feat_h: "Mac'iniz için tasarlandı.", feat_p: "Docker'ın izolasyon konforu, Apple Silicon'un gerçek hızı ve sıfır sanal makine maliyetiyle.",
-        b1_t: "Kullanılmadığında sıfır bellek", b1_d: "Auto-Sleep ile kullanılmayan projeler 15, 30 veya 60 dakika sonra otomatik kapanır. Arka planda bekleyen Linux sanal makinesi yok.",
+        b1_t: "Kullanılmadığında sıfır bellek", b1_d: "Projeyi durdurduğun an RAM sıfırlanır. Arka planda bekleyen Linux sanal makinesi yok; istersen Ayarlar'dan opsiyonel Auto-Sleep de açabilirsin.",
         b2_t: "docker-compose.yml İçe Aktarma", b2_d: "Mevcut projendeki docker-compose.yml dosyasını seç; LiteBox PHP sürümü, MySQL, PostgreSQL, Redis ve Mailpit'i çakışmasız portlarla aktarır.",
         b3_t: "Proje Bazlı SSD İzolasyonu", b3_d: "Her projenin kendi MySQL/PostgreSQL datadir'ı, Redis dump.rdb'si ve php.ini dosyası ~/.litebox altında izole saklanır.",
         b4_t: "Otomatik DB & .env", b4_d: "Veritabanı ilk açılışta otomatik oluşturulur. Tek tıkla .env kopyala veya doğrudan MySQL, psql, redis-cli terminalini aç.",
@@ -877,7 +877,7 @@ cd LiteBox &amp;&amp; ./scripts/build-app.sh</code></pre>
         hero_meta: "Apple Silicon · Only 926 KB · MIT Open Source",
         g_ram: "Live Memory", g_ssd: "Isolated SSD", g_svc: "Active Services",
         feat_h: "Designed for your Mac.", feat_p: "Docker-style project isolation with true Apple Silicon speed and zero virtual machine overhead.",
-        b1_t: "Zero memory when idle", b1_d: "Auto-Sleep stops inactive projects after 15, 30, or 60 minutes. No background Linux VM ever sits around consuming RAM.",
+        b1_t: "Zero memory when idle", b1_d: "Stopping a project frees 100% of its RAM immediately. No background Linux VM ever runs, and optional Auto-Sleep is available in Settings if you want it.",
         b2_t: "1-Click docker-compose.yml Import", b2_d: "Pick any folder with docker-compose.yml — LiteBox configures PHP, MySQL, PostgreSQL, Redis, and Mailpit with conflict-free ports.",
         b3_t: "Per-Project SSD Isolation", b3_d: "Every project keeps its own MySQL/PostgreSQL datadir, Redis dump.rdb, and php.ini cleanly isolated under ~/.litebox.",
         b4_t: "Auto DB & .env", b4_d: "Databases are created automatically on first launch. Copy a ready-to-paste .env block or open MySQL, psql, or redis-cli in one click.",

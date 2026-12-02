@@ -10,11 +10,12 @@ struct SettingsView: View {
             AboutView()
                 .tabItem { Label("Hakkında", systemImage: "info.circle") }
         }
-        .frame(width: 500, height: 340)
+        .frame(width: 500, height: 420)
     }
 }
 
 struct GeneralSettingsView: View {
+    @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
@@ -44,6 +45,14 @@ struct GeneralSettingsView: View {
                 }
             } footer: {
                 Text("LiteBox menü çubuğunda bekler; projeler siz başlatana kadar bellek kullanmaz.")
+            }
+
+            Section {
+                Toggle("Otomatik uyku (Auto-Sleep) etkin", isOn: $autoSleepEnabled)
+            } header: {
+                Text("Otomatik Uyku")
+            } footer: {
+                Text("Varsayılan olarak kapalıdır. Yalnızca siz açarsanız ve proje ayarlarında süre seçiliyse boşta kalan projeleri otomatik durdurur.")
             }
 
             Section("Veriler") {
