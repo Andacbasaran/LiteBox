@@ -2,6 +2,12 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.4.0] - 2026-12-02
+
+### Added
+- **In-App Auto-Updater (`UpdateManager`):** Automatically checks GitHub Releases for newer versions on launch (configurable in Settings `⌘,`) or manually via `LiteBox → Güncellemeleri Denetle…`. Downloads the new macOS bundle, swaps `LiteBox.app` safely, and relaunches in one click.
+- **Homebrew Cask Support:** Official tap at `andacbasaran/tap/litebox` installing both `LiteBox.app` and the global `litebox` CLI.
+
 ## [0.3.0] - 2026-12-02
 
 ### Changed

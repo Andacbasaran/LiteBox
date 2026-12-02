@@ -10,11 +10,12 @@ struct SettingsView: View {
             AboutView()
                 .tabItem { Label("Hakkında", systemImage: "info.circle") }
         }
-        .frame(width: 500, height: 420)
+        .frame(width: 520, height: 500)
     }
 }
 
 struct GeneralSettingsView: View {
+    @EnvironmentObject var updater: UpdateManager
     @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -53,6 +54,44 @@ struct GeneralSettingsView: View {
                 Text("Otomatik Uyku")
             } footer: {
                 Text("Varsayılan olarak kapalıdır. Yalnızca siz açarsanız ve proje ayarlarında süre seçiliyse boşta kalan projeleri otomatik durdurur.")
+            }
+
+            Section {
+                Toggle("Otomatik güncelleme denetimi", isOn: $updater.autoCheckUpdates)
+                LabeledContent("Mevcut sürüm") {
+                    HStack(spacing: 10) {
+                        Text("v\(updater.currentVersion)")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Button(updater.isChecking ? "Denetleniyor…" : "Şimdi Denetle") {
+                            Task { await updater.checkForUpdates(silent: false) }
+                        }
+                        .disabled(updater.isChecking || updater.isInstalling)
+                    }
+                }
+                if let update = updater.availableUpdate {
+                    HStack {
+                        Label("Yeni sürüm hazır: v\(update.version)", systemImage: "sparkles")
+                            .foregroundStyle(.green)
+                        Spacer()
+                        Button(updater.isInstalling ? "Güncelleniyor…" : "Güncelle ve Yeniden Başlat") {
+                            Task { await updater.installAvailableUpdate() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(updater.isInstalling)
+                    }
+                } else if let status = updater.statusText {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let err = updater.lastError {
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Güncellemeler")
             }
 
             Section("Veriler") {

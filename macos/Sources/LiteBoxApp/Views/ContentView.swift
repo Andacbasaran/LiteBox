@@ -62,6 +62,7 @@ struct ContentView: View {
 
 struct SidebarView: View {
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var updater: UpdateManager
 
     var body: some View {
         List(selection: $appState.selection) {
@@ -114,8 +115,33 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
-            MemorySummaryCard()
-                .padding(10)
+            VStack(spacing: 8) {
+                if let update = updater.availableUpdate {
+                    Button {
+                        Task { await updater.installAvailableUpdate() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.down.circle.fill")
+                                .foregroundStyle(.white)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("v\(update.version) Güncelle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Text(updater.isInstalling ? (updater.statusText ?? "İndiriliyor…") : "Tıkla ve yeniden başlat")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            Spacer()
+                        }
+                        .padding(10)
+                        .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(updater.isInstalling)
+                }
+                MemorySummaryCard()
+            }
+            .padding(10)
         }
         .toolbar {
             ToolbarItem {

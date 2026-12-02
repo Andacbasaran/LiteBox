@@ -3,6 +3,7 @@ import AppKit
 
 struct MenuBarView: View {
     @EnvironmentObject var appState: AppState
+    @EnvironmentObject var updater: UpdateManager
     @Environment(\.openWindow) var openWindow
 
     var body: some View {
@@ -35,6 +36,27 @@ struct MenuBarView: View {
                 }
             }
             .padding(12)
+
+            if let update = updater.availableUpdate {
+                Button {
+                    Task { await updater.installAvailableUpdate() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.down.circle.fill")
+                        Text(updater.isInstalling ? (updater.statusText ?? "Güncelleniyor…") : "v\(update.version) Güncelle ve Yeniden Başlat")
+                            .font(.caption.weight(.semibold))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .foregroundStyle(.white)
+                    .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(updater.isInstalling)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
 
             if status.host_vm.running {
                 HStack(spacing: 6) {

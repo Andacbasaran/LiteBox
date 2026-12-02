@@ -3,7 +3,7 @@ import FAVICON_SVG from "./favicon.svg";
 
 const SITE_ORIGIN = "https://litebox.andacbasaran.com";
 const GITHUB_REPO = "Andacbasaran/LiteBox";
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.4.0";
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
 
 let cachedAssets = null;
