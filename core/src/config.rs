@@ -1,6 +1,8 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -9,9 +11,9 @@ pub struct PhpConfig {
     pub version: String, // "auto", "8.4", "8.3", etc.
     pub port: u16,
     #[serde(default = "default_php_memory")]
-    pub memory_limit: String, // e.g. "128M"
+    pub memory_limit: String,
     #[serde(default)]
-    pub docroot: Option<String>, // relative to project root, e.g. "public"
+    pub docroot: Option<String>,
 }
 
 fn default_php_memory() -> String {
@@ -35,8 +37,8 @@ pub struct MysqlConfig {
     pub enabled: bool,
     pub port: u16,
     #[serde(default = "default_mysql_buffer_pool")]
-    pub buffer_pool_size: String, // e.g. "64M"
-    #[serde(default = "default_mysql_database")]
+    pub buffer_pool_size: String,
+    #[serde(default = "default_db_name")]
     pub database: String,
 }
 
@@ -44,7 +46,7 @@ fn default_mysql_buffer_pool() -> String {
     "64M".to_string()
 }
 
-fn default_mysql_database() -> String {
+fn default_db_name() -> String {
     "app".to_string()
 }
 
@@ -54,7 +56,39 @@ impl Default for MysqlConfig {
             enabled: true,
             port: 3306,
             buffer_pool_size: default_mysql_buffer_pool(),
-            database: default_mysql_database(),
+            database: default_db_name(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PostgresConfig {
+    pub enabled: bool,
+    pub port: u16,
+    #[serde(default = "default_pg_shared_buffers")]
+    pub shared_buffers: String,
+    #[serde(default = "default_db_name")]
+    pub database: String,
+    #[serde(default = "default_pg_user")]
+    pub user: String,
+}
+
+fn default_pg_shared_buffers() -> String {
+    "32MB".to_string()
+}
+
+fn default_pg_user() -> String {
+    "postgres".to_string()
+}
+
+impl Default for PostgresConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 5432,
+            shared_buffers: default_pg_shared_buffers(),
+            database: default_db_name(),
+            user: default_pg_user(),
         }
     }
 }
@@ -64,7 +98,7 @@ pub struct RedisConfig {
     pub enabled: bool,
     pub port: u16,
     #[serde(default = "default_redis_maxmemory")]
-    pub maxmemory: String, // e.g. "32mb"
+    pub maxmemory: String,
 }
 
 fn default_redis_maxmemory() -> String {
@@ -82,6 +116,23 @@ impl Default for RedisConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailpitConfig {
+    pub enabled: bool,
+    pub smtp_port: u16,
+    pub ui_port: u16,
+}
+
+impl Default for MailpitConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            smtp_port: 1025,
+            ui_port: 8025,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectConfig {
     pub id: String,
     pub name: String,
@@ -93,7 +144,11 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub mysql: MysqlConfig,
     #[serde(default)]
+    pub postgres: PostgresConfig,
+    #[serde(default)]
     pub redis: RedisConfig,
+    #[serde(default)]
+    pub mailpit: MailpitConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -122,16 +177,22 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
     let base = project_data_dir(project_id)?;
     let mysql_dir = base.join("mysql");
     let mysql_data = mysql_dir.join("data");
+    let postgres_dir = base.join("postgres");
+    let postgres_data = postgres_dir.join("data");
     let redis_dir = base.join("redis");
     let php_dir = base.join("php");
+    let mailpit_dir = base.join("mailpit");
     let logs_dir = base.join("logs");
     let pids_dir = base.join("pids");
 
     for d in [
         &mysql_dir,
         &mysql_data,
+        &postgres_dir,
+        &postgres_data,
         &redis_dir,
         &php_dir,
+        &mailpit_dir,
         &logs_dir,
         &pids_dir,
     ] {
@@ -142,8 +203,11 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
         base,
         mysql_dir,
         mysql_data,
+        postgres_dir,
+        postgres_data,
         redis_dir,
         php_dir,
+        mailpit_dir,
         logs_dir,
         pids_dir,
     })
@@ -154,8 +218,11 @@ pub struct ProjectDirs {
     pub base: PathBuf,
     pub mysql_dir: PathBuf,
     pub mysql_data: PathBuf,
+    pub postgres_dir: PathBuf,
+    pub postgres_data: PathBuf,
     pub redis_dir: PathBuf,
     pub php_dir: PathBuf,
+    pub mailpit_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub pids_dir: PathBuf,
 }
@@ -253,4 +320,75 @@ pub fn remove_project(id: &str, delete_data: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub fn collect_registered_ports(reg: &Registry, exclude_id: Option<&str>) -> HashSet<u16> {
+    let mut ports = HashSet::new();
+    for p in &reg.projects {
+        if exclude_id == Some(p.id.as_str()) {
+            continue;
+        }
+        if p.php.enabled {
+            ports.insert(p.php.port);
+        }
+        if p.mysql.enabled {
+            ports.insert(p.mysql.port);
+        }
+        if p.postgres.enabled {
+            ports.insert(p.postgres.port);
+        }
+        if p.redis.enabled {
+            ports.insert(p.redis.port);
+        }
+        if p.mailpit.enabled {
+            ports.insert(p.mailpit.smtp_port);
+            ports.insert(p.mailpit.ui_port);
+        }
+    }
+    ports
+}
+
+pub fn find_free_port(preferred: u16, reserved: &HashSet<u16>) -> u16 {
+    let mut port = preferred;
+    for _ in 0..200 {
+        if !reserved.contains(&port) && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+        port = port.saturating_add(1);
+    }
+    preferred
+}
+
+pub fn generate_env_snippet(project: &ProjectConfig) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!("# LiteBox .env for {}", project.name));
+    if project.php.enabled {
+        lines.push(format!("APP_URL=http://127.0.0.1:{}", project.php.port));
+    }
+    if project.mysql.enabled {
+        lines.push("DB_CONNECTION=mysql".to_string());
+        lines.push("DB_HOST=127.0.0.1".to_string());
+        lines.push(format!("DB_PORT={}", project.mysql.port));
+        lines.push(format!("DB_DATABASE={}", project.mysql.database));
+        lines.push("DB_USERNAME=root".to_string());
+        lines.push("DB_PASSWORD=".to_string());
+    } else if project.postgres.enabled {
+        lines.push("DB_CONNECTION=pgsql".to_string());
+        lines.push("DB_HOST=127.0.0.1".to_string());
+        lines.push(format!("DB_PORT={}", project.postgres.port));
+        lines.push(format!("DB_DATABASE={}", project.postgres.database));
+        lines.push(format!("DB_USERNAME={}", project.postgres.user));
+        lines.push("DB_PASSWORD=".to_string());
+    }
+    if project.redis.enabled {
+        lines.push("REDIS_HOST=127.0.0.1".to_string());
+        lines.push(format!("REDIS_PORT={}", project.redis.port));
+        lines.push("REDIS_PASSWORD=null".to_string());
+    }
+    if project.mailpit.enabled {
+        lines.push("MAIL_MAILER=smtp".to_string());
+        lines.push("MAIL_HOST=127.0.0.1".to_string());
+        lines.push(format!("MAIL_PORT={}", project.mailpit.smtp_port));
+    }
+    lines.join("\n")
 }

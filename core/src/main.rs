@@ -1,3 +1,4 @@
+mod compose;
 mod config;
 mod detect;
 mod metrics;
@@ -6,13 +7,18 @@ mod services;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use config::{
-    add_or_update_project, find_project, load_registry, remove_project, slugify, MysqlConfig,
-    PhpConfig, ProjectConfig, RedisConfig,
+    add_or_update_project, find_project, generate_env_snippet, load_registry, remove_project,
+    slugify, MailpitConfig, MysqlConfig, PhpConfig, PostgresConfig, ProjectConfig, RedisConfig,
 };
 use serde_json::json;
+use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "litebox", version, about = "Ultra-lightweight native macOS stack runner (PHP, MySQL, Redis)")]
+#[command(
+    name = "litebox",
+    version,
+    about = "Ultra-lightweight native macOS Docker alternative (PHP, MySQL, PostgreSQL, Redis, Mailpit)"
+)]
 struct Cli {
     /// Emit machine-readable JSON output
     #[arg(long, global = true)]
@@ -24,16 +30,22 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Detect installed Homebrew binaries (PHP versions, MySQL, Redis)
+    /// Detect installed Homebrew binaries (PHP versions, MySQL, PostgreSQL, Redis, Mailpit)
     Detect,
 
-    /// Install a missing service via Homebrew (php, php@8.3, mysql, redis)
+    /// Install a missing service via Homebrew
     Install { formula: String },
 
-    /// List all projects with live RAM and SSD usage
+    /// List all projects with live RAM, SSD, and Docker/OrbStack VM usage
     Status {
         /// Optional project id or name
         project: Option<String>,
+    },
+
+    /// Import a project directly from docker-compose.yml / compose.yaml
+    ImportCompose {
+        /// Path to project directory or docker-compose.yml file
+        path: String,
     },
 
     /// Register or update a project
@@ -63,11 +75,27 @@ enum Commands {
         #[arg(long, default_value = "app")]
         mysql_db: String,
         #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+        postgres: bool,
+        #[arg(long, default_value_t = 5432)]
+        postgres_port: u16,
+        #[arg(long, default_value = "32MB")]
+        postgres_shared_buffers: String,
+        #[arg(long, default_value = "app")]
+        postgres_db: String,
+        #[arg(long, default_value = "postgres")]
+        postgres_user: String,
+        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
         redis: bool,
         #[arg(long, default_value_t = 6379)]
         redis_port: u16,
         #[arg(long, default_value = "32mb")]
         redis_maxmemory: String,
+        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+        mailpit: bool,
+        #[arg(long, default_value_t = 1025)]
+        mailpit_smtp_port: u16,
+        #[arg(long, default_value_t = 8025)]
+        mailpit_ui_port: u16,
         #[arg(long, default_value_t = 0)]
         auto_sleep: u32,
     },
@@ -102,6 +130,12 @@ enum Commands {
         #[arg(long)]
         service: Option<String>,
     },
+
+    /// Check auto-sleep timers and stop idle projects
+    SleepCheck,
+
+    /// Print ready-to-paste .env snippet for a project
+    Env { project: String },
 
     /// Show recent logs for a project
     Logs {
@@ -146,18 +180,20 @@ fn run(cli: Cli) -> Result<()> {
                     report.brew_path.as_deref().unwrap_or("Not installed")
                 );
                 for php in &report.php_versions {
-                    println!("  PHP   : {} ({})", php.name, if php.installed { &php.path } else { "missing" });
+                    println!(
+                        "  PHP        : {} ({})",
+                        php.name,
+                        if php.installed { &php.path } else { "missing" }
+                    );
                 }
-                println!(
-                    "  MySQL : {} ({})",
-                    report.mysql.version,
-                    if report.mysql.installed { &report.mysql.path } else { "missing" }
-                );
-                println!(
-                    "  Redis : {} ({})",
-                    report.redis.version,
-                    if report.redis.installed { &report.redis.path } else { "missing" }
-                );
+                for item in [&report.mysql, &report.postgres, &report.redis, &report.mailpit] {
+                    println!(
+                        "  {:<10} : {} ({})",
+                        item.name,
+                        item.version,
+                        if item.installed { &item.path } else { "missing" }
+                    );
+                }
             }
         }
         Commands::Install { formula } => {
@@ -166,6 +202,15 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", json!({ "ok": true, "formula": formula, "output": out }));
             } else {
                 println!("Installed {}:\n{}", formula, out);
+            }
+        }
+        Commands::ImportCompose { path } => {
+            let parsed = compose::parse_compose_project(&PathBuf::from(&path))?;
+            let saved = add_or_update_project(parsed)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&saved)?);
+            } else {
+                println!("Imported '{}' from docker-compose ({})", saved.name, saved.id);
             }
         }
         Commands::Status { project } => {
@@ -184,9 +229,18 @@ fn run(cli: Cli) -> Result<()> {
                     println!("{}", serde_json::to_string(&global)?);
                 } else {
                     println!(
-                        "LiteBox — {} active project(s) | Total RAM: {:.1} MB | SSD: {:.1} MB\n",
+                        "LiteBox — {} active project(s) | Total RAM: {:.1} MB | SSD: {:.1} MB",
                         global.running_projects, global.total_ram_mb, global.total_disk_mb
                     );
+                    if global.host_vm.running {
+                        println!(
+                            "Detected VM Runtime: {} using {:.1} MB RAM ({} proc)",
+                            global.host_vm.runtime_name,
+                            global.host_vm.rss_mb,
+                            global.host_vm.process_count
+                        );
+                    }
+                    println!();
                     for p in &global.projects {
                         print_project_status(p);
                     }
@@ -206,9 +260,17 @@ fn run(cli: Cli) -> Result<()> {
             mysql_port,
             mysql_buffer_pool,
             mysql_db,
+            postgres,
+            postgres_port,
+            postgres_shared_buffers,
+            postgres_db,
+            postgres_user,
             redis,
             redis_port,
             redis_maxmemory,
+            mailpit,
+            mailpit_smtp_port,
+            mailpit_ui_port,
             auto_sleep,
         } => {
             let project_id = if id.trim().is_empty() {
@@ -234,10 +296,22 @@ fn run(cli: Cli) -> Result<()> {
                     buffer_pool_size: mysql_buffer_pool,
                     database: mysql_db,
                 },
+                postgres: PostgresConfig {
+                    enabled: postgres,
+                    port: postgres_port,
+                    shared_buffers: postgres_shared_buffers,
+                    database: postgres_db,
+                    user: postgres_user,
+                },
                 redis: RedisConfig {
                     enabled: redis,
                     port: redis_port,
                     maxmemory: redis_maxmemory,
+                },
+                mailpit: MailpitConfig {
+                    enabled: mailpit,
+                    smtp_port: mailpit_smtp_port,
+                    ui_port: mailpit_ui_port,
                 },
             };
             let saved = add_or_update_project(cfg)?;
@@ -326,6 +400,24 @@ fn run(cli: Cli) -> Result<()> {
                 print_project_status(&st);
             }
         }
+        Commands::SleepCheck => {
+            let slept = services::check_auto_sleep()?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "slept": slept }));
+            } else if !slept.is_empty() {
+                println!("Auto-slept projects: {}", slept.join(", "));
+            }
+        }
+        Commands::Env { project } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let snippet = generate_env_snippet(proj);
+            if cli.json {
+                println!("{}", json!({ "ok": true, "env": snippet }));
+            } else {
+                println!("{}", snippet);
+            }
+        }
         Commands::Logs {
             project,
             service,
@@ -363,9 +455,15 @@ fn print_project_status(p: &services::ProjectStatus) {
         if !s.enabled && !s.metrics.running {
             continue;
         }
-        let state = if s.metrics.running { "UP  " } else { "DOWN" };
+        let state = if s.metrics.running {
+            "UP  "
+        } else if s.port_conflict {
+            "BUSY"
+        } else {
+            "DOWN"
+        };
         println!(
-            "  {} {:<5} port:{:<5} RAM:{:>5.1} MB  {}",
+            "  {} {:<8} port:{:<5} RAM:{:>5.1} MB  {}",
             state, s.name, s.port, s.metrics.rss_mb, s.endpoint
         );
     }

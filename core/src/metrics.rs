@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::net::TcpListener;
 use std::path::Path;
 use std::process::Command;
 
@@ -12,11 +13,19 @@ pub struct ProcessMetrics {
     pub uptime: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct HostVmUsage {
+    pub running: bool,
+    pub runtime_name: String,
+    pub rss_mb: f64,
+    pub process_count: usize,
+}
+
 pub fn is_pid_alive(pid: u32) -> bool {
     if pid == 0 {
         return false;
     }
-    // SAFETY: libc::kill with signal 0 only checks process existence without sending a signal.
+    // SAFETY: libc::kill with signal 0 only checks process existence.
     let res = unsafe { libc::kill(pid as libc::pid_t, 0) };
     if res == 0 {
         return true;
@@ -29,6 +38,10 @@ pub fn read_pid_file(path: &Path) -> Option<u32> {
     fs::read_to_string(path)
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
+}
+
+pub fn is_port_busy(port: u16) -> bool {
+    TcpListener::bind(("127.0.0.1", port)).is_err()
 }
 
 pub fn get_process_metrics(pid: u32) -> ProcessMetrics {
@@ -66,6 +79,72 @@ pub fn get_process_metrics(pid: u32) -> ProcessMetrics {
         rss_mb: 0.0,
         cpu_percent: 0.0,
         uptime: "00:00".to_string(),
+    }
+}
+
+/// Detects live RAM consumed by Docker Desktop, OrbStack, Colima/Lima, or Podman VMs on macOS.
+pub fn detect_host_vm_usage() -> HostVmUsage {
+    let Ok(out) = Command::new("/bin/ps").args(["-axo", "rss=,comm="]).output() else {
+        return HostVmUsage::default();
+    };
+    if !out.status.success() {
+        return HostVmUsage::default();
+    }
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut total_kb: f64 = 0.0;
+    let mut count: usize = 0;
+    let mut has_docker = false;
+    let mut has_orbstack = false;
+    let mut has_lima = false;
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some((rss_str, comm)) = trimmed.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let lower = comm.trim().to_ascii_lowercase();
+        let matched = if lower.contains("orbstack") {
+            has_orbstack = true;
+            true
+        } else if lower.contains("docker") || lower.contains("vpnkit") || lower.contains("com.docker.") {
+            has_docker = true;
+            true
+        } else if lower.contains("limactl") || lower.contains("colima") || lower.contains("qemu-system") || lower.contains("vfkit") {
+            has_lima = true;
+            true
+        } else {
+            false
+        };
+
+        if matched {
+            if let Ok(kb) = rss_str.trim().parse::<f64>() {
+                total_kb += kb;
+                count += 1;
+            }
+        }
+    }
+
+    if count == 0 {
+        return HostVmUsage::default();
+    }
+
+    let mut names = Vec::new();
+    if has_docker {
+        names.push("Docker Desktop");
+    }
+    if has_orbstack {
+        names.push("OrbStack");
+    }
+    if has_lima {
+        names.push("Lima/Colima");
+    }
+
+    HostVmUsage {
+        running: true,
+        runtime_name: names.join(" + "),
+        rss_mb: (total_kb / 1024.0 * 10.0).round() / 10.0,
+        process_count: count,
     }
 }
 

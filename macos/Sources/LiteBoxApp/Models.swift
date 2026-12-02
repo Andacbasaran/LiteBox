@@ -15,10 +15,24 @@ struct MysqlConfig: Codable, Sendable, Hashable {
     var database: String
 }
 
+struct PostgresConfig: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var port: Int
+    var shared_buffers: String
+    var database: String
+    var user: String
+}
+
 struct RedisConfig: Codable, Sendable, Hashable {
     var enabled: Bool
     var port: Int
     var maxmemory: String
+}
+
+struct MailpitConfig: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var smtp_port: Int
+    var ui_port: Int
 }
 
 struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
@@ -28,7 +42,9 @@ struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var auto_sleep_minutes: Int
     var php: PhpConfig
     var mysql: MysqlConfig
+    var postgres: PostgresConfig
     var redis: RedisConfig
+    var mailpit: MailpitConfig
 }
 
 struct ProcessMetrics: Codable, Sendable, Hashable {
@@ -39,6 +55,15 @@ struct ProcessMetrics: Codable, Sendable, Hashable {
     var uptime: String
 }
 
+struct HostVmUsage: Codable, Sendable, Hashable {
+    var running: Bool
+    var runtime_name: String
+    var rss_mb: Double
+    var process_count: Int
+
+    static let empty = HostVmUsage(running: false, runtime_name: "", rss_mb: 0, process_count: 0)
+}
+
 struct ServiceStatus: Codable, Sendable, Identifiable, Hashable {
     var id: String { name }
     var name: String
@@ -46,6 +71,7 @@ struct ServiceStatus: Codable, Sendable, Identifiable, Hashable {
     var port: Int
     var memory_limit: String
     var endpoint: String
+    var port_conflict: Bool
     var metrics: ProcessMetrics
 }
 
@@ -56,6 +82,7 @@ struct ProjectStatus: Codable, Sendable, Identifiable, Hashable {
     var disk_mb: Double
     var total_ram_mb: Double
     var running_services: Int
+    var env_snippet: String
     var services: [ServiceStatus]
 }
 
@@ -63,12 +90,14 @@ struct GlobalStatus: Codable, Sendable {
     var total_ram_mb: Double
     var total_disk_mb: Double
     var running_projects: Int
+    var host_vm: HostVmUsage
     var projects: [ProjectStatus]
 
     static let empty = GlobalStatus(
         total_ram_mb: 0,
         total_disk_mb: 0,
         running_projects: 0,
+        host_vm: .empty,
         projects: []
     )
 }
@@ -87,7 +116,9 @@ struct RuntimeReport: Codable, Sendable {
     var brew_path: String?
     var php_versions: [BinaryInfo]
     var mysql: BinaryInfo
+    var postgres: BinaryInfo
     var redis: BinaryInfo
+    var mailpit: BinaryInfo
 }
 
 struct LogsResponse: Codable, Sendable {

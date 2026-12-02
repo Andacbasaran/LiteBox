@@ -22,8 +22,31 @@ struct RuntimesView: View {
                     }
                 }
 
+                if appState.globalStatus.host_vm.running {
+                    let vm = appState.globalStatus.host_vm
+                    HStack(spacing: 12) {
+                        Image(systemName: "flame.fill")
+                            .font(.title2)
+                            .foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Aktif Sanal Makine Tespit Edildi: \(vm.runtime_name)")
+                                .font(.headline)
+                            Text("Şu an arka planda \(String(format: "%.1f MB", vm.rss_mb)) RAM tüketiyor (\(vm.process_count) süreç). Projelerini LiteBox'a aktarıp \(vm.runtime_name)'ı kapatarak bu belleği hemen geri kazanabilirsin.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("docker-compose İçe Aktar") {
+                            appState.importDockerCompose()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    .padding(14)
+                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                }
+
                 if let report = appState.runtimeReport {
-                    // Homebrew card
                     HStack {
                         Image(systemName: report.brew_installed ? "checkmark.circle.fill" : "xmark.circle.fill")
                             .foregroundStyle(report.brew_installed ? .green : .red)
@@ -39,7 +62,6 @@ struct RuntimesView: View {
                     .padding(12)
                     .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
 
-                    // PHP versions
                     VStack(alignment: .leading, spacing: 8) {
                         Text("PHP Sürümleri")
                             .font(.headline)
@@ -63,12 +85,13 @@ struct RuntimesView: View {
                         .padding(.top, 4)
                     }
 
-                    // MySQL & Redis
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Veritabanı & Cache")
+                        Text("Veritabanı, Cache & Mail")
                             .font(.headline)
                         binaryRow(report.mysql)
+                        binaryRow(report.postgres)
                         binaryRow(report.redis)
+                        binaryRow(report.mailpit)
                     }
                 } else {
                     ProgressView("Servisler taranıyor...")

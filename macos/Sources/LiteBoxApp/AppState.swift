@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import AppKit
 
 enum SidebarSelection: Hashable {
     case project(String)
@@ -16,9 +17,12 @@ final class AppState: ObservableObject {
     @Published var isBusy: Bool = false
     @Published var busyLabel: String = ""
     @Published var errorMessage: String?
+    @Published var toastMessage: String?
     @Published var showingNewProjectSheet: Bool = false
+    @Published var editingProject: ProjectConfig?
 
     private var pollTask: Task<Void, Never>?
+    private var tickCounter: Int = 0
 
     init() {
         startPolling()
@@ -35,6 +39,16 @@ final class AppState: ObservableObject {
         pollTask?.cancel()
     }
 
+    func showToast(_ message: String) {
+        toastMessage = message
+        Task {
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if self.toastMessage == message {
+                self.toastMessage = nil
+            }
+        }
+    }
+
     func startPolling() {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
@@ -43,6 +57,11 @@ final class AppState: ObservableObject {
                 guard let self else { break }
                 if !self.isBusy {
                     await self.refreshStatus()
+                    self.tickCounter += 1
+                    // Run auto-sleep check every ~30 seconds
+                    if self.tickCounter % 10 == 0 {
+                        _ = try? await CoreBridge.shared.runRaw(["sleep-check"])
+                    }
                 }
             }
         }
@@ -75,16 +94,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    func selectedProject() -> ProjectStatus? {
-        guard case .project(let id) = selection else { return nil }
-        return globalStatus.projects.first(where: { $0.id == id })
-    }
-
     func startProject(_ projectId: String) async {
         await performAction("Servisler başlatılıyor...") {
             _ = try await CoreBridge.shared.run(["up", projectId], as: ProjectStatus.self)
             await self.refreshStatus()
             await self.loadLogs(for: projectId)
+            self.showToast("Servisler başlatıldı")
         }
     }
 
@@ -92,6 +107,7 @@ final class AppState: ObservableObject {
         await performAction("Servisler durduruluyor...") {
             _ = try await CoreBridge.shared.run(["down", projectId], as: ProjectStatus.self)
             await self.refreshStatus()
+            self.showToast("Servisler durduruldu — 0 MB RAM")
         }
     }
 
@@ -117,12 +133,36 @@ final class AppState: ObservableObject {
         await performAction("Tüm servisler durduruluyor...") {
             _ = try await CoreBridge.shared.runRaw(["down-all"])
             await self.refreshStatus()
+            self.showToast("Tüm LiteBox servisleri durduruldu")
         }
     }
 
-    func addProject(
+    func importDockerCompose() {
+        let panel = NSOpenPanel()
+        panel.title = "docker-compose.yml içeren klasörü veya dosyayı seç"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                await performAction("docker-compose.yml içe aktarılıyor...") {
+                    let saved = try await CoreBridge.shared.run(
+                        ["import-compose", url.path],
+                        as: ProjectConfig.self
+                    )
+                    await self.refreshStatus()
+                    self.selection = .project(saved.id)
+                    self.showToast("'\(saved.name)' Docker Compose'dan aktarıldı!")
+                }
+            }
+        }
+    }
+
+    func saveProject(
+        id: String = "",
         name: String,
         path: String,
+        autoSleepMinutes: Int,
         phpEnabled: Bool,
         phpVersion: String,
         phpPort: Int,
@@ -132,15 +172,24 @@ final class AppState: ObservableObject {
         mysqlPort: Int,
         mysqlBufferPool: String,
         mysqlDb: String,
+        postgresEnabled: Bool,
+        postgresPort: Int,
+        postgresSharedBuffers: String,
+        postgresDb: String,
+        postgresUser: String,
         redisEnabled: Bool,
         redisPort: Int,
-        redisMaxmemory: String
+        redisMaxmemory: String,
+        mailpitEnabled: Bool,
+        mailpitSmtpPort: Int,
+        mailpitUiPort: Int
     ) async {
-        await performAction("Proje oluşturuluyor...") {
+        await performAction("Proje kaydediliyor...") {
             var args = [
                 "add",
                 "--name", name,
                 "--path", path,
+                "--auto-sleep", String(autoSleepMinutes),
                 "--php", phpEnabled ? "true" : "false",
                 "--php-version", phpVersion,
                 "--php-port", String(phpPort),
@@ -149,10 +198,21 @@ final class AppState: ObservableObject {
                 "--mysql-port", String(mysqlPort),
                 "--mysql-buffer-pool", mysqlBufferPool,
                 "--mysql-db", mysqlDb,
+                "--postgres", postgresEnabled ? "true" : "false",
+                "--postgres-port", String(postgresPort),
+                "--postgres-shared-buffers", postgresSharedBuffers,
+                "--postgres-db", postgresDb,
+                "--postgres-user", postgresUser,
                 "--redis", redisEnabled ? "true" : "false",
                 "--redis-port", String(redisPort),
-                "--redis-maxmemory", redisMaxmemory
+                "--redis-maxmemory", redisMaxmemory,
+                "--mailpit", mailpitEnabled ? "true" : "false",
+                "--mailpit-smtp-port", String(mailpitSmtpPort),
+                "--mailpit-ui-port", String(mailpitUiPort)
             ]
+            if !id.isEmpty {
+                args.append(contentsOf: ["--id", id])
+            }
             let trimmedDocroot = docroot.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedDocroot.isEmpty {
                 args.append(contentsOf: ["--docroot", trimmedDocroot])
@@ -160,6 +220,7 @@ final class AppState: ObservableObject {
             let saved = try await CoreBridge.shared.run(args, as: ProjectConfig.self)
             await self.refreshStatus()
             self.selection = .project(saved.id)
+            self.showToast("'\(saved.name)' kaydedildi")
         }
     }
 
@@ -175,9 +236,10 @@ final class AppState: ObservableObject {
     }
 
     func installFormula(_ formula: String) async {
-        await performAction("Homebrew ile \(formula) kuruluyor (birkaç saniye sürebilir)...") {
+        await performAction("Homebrew ile \(formula) kuruluyor...") {
             _ = try await CoreBridge.shared.runRaw(["install", formula])
             await self.refreshRuntimes()
+            self.showToast("\(formula) kuruldu!")
         }
     }
 
@@ -200,6 +262,22 @@ final class AppState: ObservableObject {
         } catch {
             self.errorMessage = error.localizedDescription
         }
+    }
+
+    func openTerminal(command: String) {
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = """
+        tell application "Terminal"
+            activate
+            do script "\(escaped)"
+        end tell
+        """
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        proc.arguments = ["-e", script]
+        try? proc.run()
     }
 
     private func performAction(_ label: String, work: () async throws -> Void) async {

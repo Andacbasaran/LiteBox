@@ -53,6 +53,14 @@ struct ProjectDetailView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(Color.secondary.opacity(0.14), in: RoundedRectangle(cornerRadius: 4))
+                    if project.config.auto_sleep_minutes > 0 {
+                        Label("\(project.config.auto_sleep_minutes)dk uyku", systemImage: "moon.zzz")
+                            .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.blue.opacity(0.15), in: Capsule())
+                            .foregroundStyle(.blue)
+                    }
                 }
                 Text(project.config.path)
                     .font(.caption)
@@ -64,12 +72,47 @@ struct ProjectDetailView: View {
             Spacer()
 
             HStack(spacing: 8) {
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(project.env_snippet, forType: .string)
+                    appState.showToast(".env kopyalandı!")
+                } label: {
+                    Label(".env", systemImage: "doc.on.doc")
+                }
+                .help("Laravel / PHP .env bloğunu kopyala")
+
+                Menu {
+                    Button("Proje Klasöründe Terminal Aç") {
+                        appState.openTerminal(command: "cd '\(project.config.path)'")
+                    }
+                    if project.config.mysql.enabled {
+                        Button("MySQL CLI (root@127.0.0.1:\(project.config.mysql.port))") {
+                            appState.openTerminal(command: "mysql -h 127.0.0.1 -P \(project.config.mysql.port) -u root \(project.config.mysql.database)")
+                        }
+                    }
+                    if project.config.postgres.enabled {
+                        Button("PostgreSQL psql (127.0.0.1:\(project.config.postgres.port))") {
+                            appState.openTerminal(command: "psql -h 127.0.0.1 -p \(project.config.postgres.port) -U \(project.config.postgres.user) \(project.config.postgres.database)")
+                        }
+                    }
+                    if project.config.redis.enabled {
+                        Button("Redis CLI (127.0.0.1:\(project.config.redis.port))") {
+                            appState.openTerminal(command: "redis-cli -h 127.0.0.1 -p \(project.config.redis.port)")
+                        }
+                    }
+                } label: {
+                    Label("Terminal", systemImage: "terminal")
+                }
+                .menuStyle(.borderedButton)
+                .fixedSize()
+
                 if isRunning {
                     Button {
                         Task { await appState.restartProject(project.id) }
                     } label: {
-                        Label("Yeniden Başlat", systemImage: "arrow.clockwise")
+                        Image(systemName: "arrow.clockwise")
                     }
+                    .help("Yeniden Başlat")
                     .disabled(appState.isBusy)
 
                     Button(role: .destructive) {
@@ -92,6 +135,9 @@ struct ProjectDetailView: View {
                 }
 
                 Menu {
+                    Button("Proje Ayarlarını Düzenle...") {
+                        appState.editingProject = project.config
+                    }
                     if project.config.php.enabled {
                         Button("Tarayıcıda Aç (localhost:\(project.config.php.port))") {
                             if let url = URL(string: "http://127.0.0.1:\(project.config.php.port)") {
@@ -99,6 +145,14 @@ struct ProjectDetailView: View {
                             }
                         }
                     }
+                    if project.config.mailpit.enabled {
+                        Button("Mailpit Web UI Aç (localhost:\(project.config.mailpit.ui_port))") {
+                            if let url = URL(string: "http://127.0.0.1:\(project.config.mailpit.ui_port)") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                    Divider()
                     Button("Proje Klasörünü Finder'da Aç") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: project.config.path))
                     }
@@ -123,25 +177,33 @@ struct ProjectDetailView: View {
             metricCard(
                 title: "Canlı RAM Tüketimi",
                 value: String(format: "%.1f MB", project.total_ram_mb),
-                subtitle: isRunning ? "Docker VM (~3,000 MB) yerine native" : "Kapalıyken 0 MB RAM",
+                subtitle: ramSubtitle,
                 icon: "memorychip",
                 tint: isRunning ? .green : .secondary
             )
             metricCard(
                 title: "İzole SSD Depolama",
                 value: String(format: "%.1f MB", project.disk_mb),
-                subtitle: "MySQL + Redis + PHP config",
+                subtitle: "~/.litebox/projects/\(project.id)",
                 icon: "internaldrive",
                 tint: .blue
             )
             metricCard(
                 title: "Aktif Servisler",
                 value: "\(project.running_services) / \(project.services.filter { $0.enabled }.count)",
-                subtitle: isRunning ? "Çalışıyor" : "Beklemede",
+                subtitle: isRunning ? "Çalışıyor" : "Beklemede (0 MB RAM)",
                 icon: "bolt.horizontal.circle",
                 tint: isRunning ? .orange : .secondary
             )
         }
+    }
+
+    private var ramSubtitle: String {
+        let vm = appState.globalStatus.host_vm
+        if vm.running {
+            return "\(vm.runtime_name) şu an \(String(format: "%.0f MB", vm.rss_mb)) yiyor"
+        }
+        return isRunning ? "VM olmadan native çalışıyor" : "Kapalıyken 0 MB RAM"
     }
 
     private func metricCard(title: String, value: String, subtitle: String, icon: String, tint: Color) -> some View {
@@ -170,10 +232,10 @@ struct ProjectDetailView: View {
             Text("Servisler")
                 .font(.headline)
 
-            ForEach(project.services) { svc in
+            ForEach(project.services.filter { $0.enabled || $0.metrics.running }) { svc in
                 HStack(spacing: 14) {
                     Circle()
-                        .fill(svc.metrics.running ? Color.green : (svc.enabled ? Color.orange.opacity(0.5) : Color.gray.opacity(0.3)))
+                        .fill(svc.metrics.running ? Color.green : (svc.port_conflict ? Color.red : Color.orange.opacity(0.5)))
                         .frame(width: 10, height: 10)
 
                     VStack(alignment: .leading, spacing: 3) {
@@ -188,10 +250,13 @@ struct ProjectDetailView: View {
                             Text("Limit: \(svc.memory_limit)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
-                            if !svc.enabled {
-                                Text("Devre Dışı")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                            if svc.port_conflict {
+                                Text("Port Dolu!")
+                                    .font(.caption2.bold())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.red.opacity(0.18), in: Capsule())
+                                    .foregroundStyle(.red)
                             }
                         }
 
@@ -222,7 +287,7 @@ struct ProjectDetailView: View {
                     }
 
                     HStack(spacing: 6) {
-                        if svc.name == "php" && svc.metrics.running {
+                        if (svc.name == "php" || svc.name == "mailpit") && svc.metrics.running {
                             Button {
                                 if let url = URL(string: svc.endpoint) {
                                     NSWorkspace.shared.open(url)
@@ -237,6 +302,7 @@ struct ProjectDetailView: View {
                             Button {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(svc.endpoint, forType: .string)
+                                appState.showToast("\(svc.name.uppercased()) adresi kopyalandı")
                             } label: {
                                 Image(systemName: "doc.on.doc")
                             }
@@ -278,10 +344,12 @@ struct ProjectDetailView: View {
                     Text("Tümü").tag("all")
                     Text("PHP").tag("php")
                     Text("MySQL").tag("mysql")
+                    Text("Postgres").tag("postgres")
                     Text("Redis").tag("redis")
+                    Text("Mailpit").tag("mailpit")
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 260)
+                .frame(width: 390)
                 .onChange(of: appState.selectedLogService) { _, _ in
                     Task { await appState.loadLogs(for: project.id) }
                 }

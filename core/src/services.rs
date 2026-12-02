@@ -1,6 +1,12 @@
-use crate::config::{ensure_project_dirs, load_registry, ProjectConfig};
-use crate::detect::{detect_mysql, detect_redis, resolve_php_binary};
-use crate::metrics::{dir_size_mb, get_process_metrics, is_pid_alive, read_pid_file, ProcessMetrics};
+use crate::config::{ensure_project_dirs, generate_env_snippet, load_registry, ProjectConfig};
+use crate::detect::{
+    detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
+    find_postgres_bin_dir, resolve_php_binary,
+};
+use crate::metrics::{
+    detect_host_vm_usage, dir_size_mb, get_process_metrics, is_pid_alive, is_port_busy,
+    read_pid_file, HostVmUsage, ProcessMetrics,
+};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -8,7 +14,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServiceStatus {
@@ -17,6 +23,7 @@ pub struct ServiceStatus {
     pub port: u16,
     pub memory_limit: String,
     pub endpoint: String,
+    pub port_conflict: bool,
     pub metrics: ProcessMetrics,
 }
 
@@ -27,6 +34,7 @@ pub struct ProjectStatus {
     pub disk_mb: f64,
     pub total_ram_mb: f64,
     pub running_services: usize,
+    pub env_snippet: String,
     pub services: Vec<ServiceStatus>,
 }
 
@@ -35,6 +43,7 @@ pub struct GlobalStatus {
     pub total_ram_mb: f64,
     pub total_disk_mb: f64,
     pub running_projects: usize,
+    pub host_vm: HostVmUsage,
     pub projects: Vec<ProjectStatus>,
 }
 
@@ -44,6 +53,23 @@ fn pid_file(pids_dir: &Path, service: &str) -> PathBuf {
 
 fn log_file(logs_dir: &Path, service: &str) -> PathBuf {
     logs_dir.join(format!("{}.log", service))
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn touch_started_at(pids_dir: &Path) {
+    let _ = fs::write(pids_dir.join("started_at"), now_unix_secs().to_string());
+}
+
+fn read_started_at(pids_dir: &Path) -> Option<u64> {
+    fs::read_to_string(pids_dir.join("started_at"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
 fn tail_file(path: &Path, max_lines: usize) -> String {
@@ -69,9 +95,7 @@ fn spawn_detached(mut cmd: Command, log_path: &Path) -> Result<u32> {
         .process_group(0);
 
     let child = cmd.spawn().context("Failed to spawn background service")?;
-    let pid = child.id();
-    // Intentionally do not wait on child; it is detached in its own process group.
-    Ok(pid)
+    Ok(child.id())
 }
 
 fn verify_started(pid: u32, log_path: &Path, wait_ms: u64, label: &str) -> Result<()> {
@@ -94,6 +118,13 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
         if is_pid_alive(pid) {
             return Ok(pid);
         }
+    }
+
+    if is_port_busy(project.php.port) {
+        bail!(
+            "Port {} is already in use. Change PHP port in project settings or stop the conflicting process.",
+            project.php.port
+        );
     }
 
     let php_bin = resolve_php_binary(&project.php.version).ok_or_else(|| {
@@ -144,6 +175,7 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
 
     let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
     verify_started(pid, &lfile, 250, "PHP")?;
     Ok(pid)
 }
@@ -157,6 +189,13 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
         }
     }
 
+    if is_port_busy(project.mysql.port) {
+        bail!(
+            "Port {} is already in use. Change MySQL port in project settings or stop the conflicting process.",
+            project.mysql.port
+        );
+    }
+
     let mysql_info = detect_mysql();
     if !mysql_info.installed {
         bail!("MySQL is not installed. Install it via Homebrew (brew install mysql).");
@@ -166,7 +205,6 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
     let sock_path = dirs.mysql_dir.join("mysql.sock");
     let my_cnf = dirs.mysql_dir.join("my.cnf");
 
-    // Initialize isolated SSD datadir on first launch
     let initialized =
         dirs.mysql_data.join("mysql").exists() || dirs.mysql_data.join("ibdata1").exists();
     if !initialized {
@@ -186,7 +224,6 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
         }
     }
 
-    // Ultra-low-RAM dev tuning (saves ~250-350 MB compared to defaults)
     let cnf_content = format!(
         "[mysqld]\n\
          datadir={}\n\
@@ -202,8 +239,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          max_connections=30\n\
          table_open_cache=128\n\
          tmp_table_size=16M\n\
-         max_heap_table_size=16M\n\
-         skip-name-resolve\n",
+         max_heap_table_size=16M\n",
         dirs.mysql_data.display(),
         sock_path.display(),
         pfile.display(),
@@ -218,7 +254,148 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
 
     let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
-    verify_started(pid, &lfile, 600, "MySQL")?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 650, "MySQL")?;
+
+    // Auto-grant 127.0.0.1 root access + create configured database once socket is ready
+    let db_name: String = project
+        .mysql
+        .database
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if let Some(mysql_cli) = find_mysql_client() {
+        let mut sql = String::from(
+            "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY ''; \
+             GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; ",
+        );
+        if !db_name.is_empty() {
+            sql.push_str(&format!("CREATE DATABASE IF NOT EXISTS `{}`; ", db_name));
+        }
+        sql.push_str("FLUSH PRIVILEGES;");
+
+        for _ in 0..16 {
+            if sock_path.exists() {
+                let ok = Command::new(&mysql_cli)
+                    .arg(format!("--socket={}", sock_path.display()))
+                    .arg("-u")
+                    .arg("root")
+                    .arg("-e")
+                    .arg(&sql)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    Ok(pid)
+}
+
+pub fn start_postgres(project: &ProjectConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let pfile = pid_file(&dirs.pids_dir, "postgres");
+    if let Some(pid) = read_pid_file(&pfile) {
+        if is_pid_alive(pid) {
+            return Ok(pid);
+        }
+    }
+
+    if is_port_busy(project.postgres.port) {
+        bail!(
+            "Port {} is already in use. Change PostgreSQL port in project settings.",
+            project.postgres.port
+        );
+    }
+
+    let pg_info = detect_postgres();
+    if !pg_info.installed {
+        bail!("PostgreSQL is not installed. Install it via Homebrew (brew install postgresql@16).");
+    }
+    let bin_dir = find_postgres_bin_dir().context("Could not locate PostgreSQL bin directory")?;
+    let postgres_bin = bin_dir.join("postgres");
+    let initdb_bin = bin_dir.join("initdb");
+    let createdb_bin = bin_dir.join("createdb");
+    let lfile = log_file(&dirs.logs_dir, "postgres");
+
+    if !dirs.postgres_data.join("PG_VERSION").exists() {
+        let init_out = Command::new(&initdb_bin)
+            .arg("-D")
+            .arg(&dirs.postgres_data)
+            .arg("-U")
+            .arg(&project.postgres.user)
+            .arg("--auth=trust")
+            .arg("--encoding=UTF8")
+            .output()
+            .context("Failed to initialize PostgreSQL datadir")?;
+        if !init_out.status.success() {
+            bail!(
+                "PostgreSQL initdb failed:\n{}",
+                String::from_utf8_lossy(&init_out.stderr)
+            );
+        }
+    }
+
+    // Ultra-low-RAM dev tuning
+    let pg_conf = dirs.postgres_data.join("postgresql.auto.conf");
+    let conf_content = format!(
+        "listen_addresses = '127.0.0.1'\n\
+         port = {}\n\
+         shared_buffers = '{}'\n\
+         work_mem = '4MB'\n\
+         maintenance_work_mem = '16MB'\n\
+         effective_cache_size = '64MB'\n\
+         max_connections = 30\n\
+         unix_socket_directories = '{}'\n",
+        project.postgres.port,
+        project.postgres.shared_buffers,
+        dirs.postgres_dir.display()
+    );
+    fs::write(&pg_conf, conf_content)?;
+
+    let mut cmd = Command::new(&postgres_bin);
+    cmd.arg("-D").arg(&dirs.postgres_data);
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 600, "PostgreSQL")?;
+
+    // Best-effort auto-create database
+    let db_name: String = project
+        .postgres
+        .database
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if !db_name.is_empty() && createdb_bin.exists() {
+        for _ in 0..8 {
+            let ok = Command::new(&createdb_bin)
+                .arg("-h")
+                .arg("127.0.0.1")
+                .arg("-p")
+                .arg(project.postgres.port.to_string())
+                .arg("-U")
+                .arg(&project.postgres.user)
+                .arg(&db_name)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                break;
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+
     Ok(pid)
 }
 
@@ -229,6 +406,13 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
         if is_pid_alive(pid) {
             return Ok(pid);
         }
+    }
+
+    if is_port_busy(project.redis.port) {
+        bail!(
+            "Port {} is already in use. Change Redis port in project settings.",
+            project.redis.port
+        );
     }
 
     let redis_info = detect_redis();
@@ -261,7 +445,48 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
 
     let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
     verify_started(pid, &lfile, 250, "Redis")?;
+    Ok(pid)
+}
+
+pub fn start_mailpit(project: &ProjectConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let pfile = pid_file(&dirs.pids_dir, "mailpit");
+    if let Some(pid) = read_pid_file(&pfile) {
+        if is_pid_alive(pid) {
+            return Ok(pid);
+        }
+    }
+
+    if is_port_busy(project.mailpit.smtp_port) || is_port_busy(project.mailpit.ui_port) {
+        bail!(
+            "Mailpit port ({} or {}) is already in use.",
+            project.mailpit.smtp_port,
+            project.mailpit.ui_port
+        );
+    }
+
+    let mp_info = detect_mailpit();
+    if !mp_info.installed {
+        bail!("Mailpit is not installed. Install it via Homebrew (brew install mailpit).");
+    }
+    let mp_bin = PathBuf::from(&mp_info.path);
+    let lfile = log_file(&dirs.logs_dir, "mailpit");
+    let db_path = dirs.mailpit_dir.join("mailpit.db");
+
+    let mut cmd = Command::new(&mp_bin);
+    cmd.arg("--smtp")
+        .arg(format!("127.0.0.1:{}", project.mailpit.smtp_port))
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{}", project.mailpit.ui_port))
+        .arg("--database")
+        .arg(&db_path);
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 250, "Mailpit")?;
     Ok(pid)
 }
 
@@ -273,11 +498,9 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     };
 
     if is_pid_alive(pid) {
-        // Graceful SIGTERM so MySQL/Redis flush safely to SSD
         unsafe {
             libc::kill(pid as libc::pid_t, libc::SIGTERM);
         }
-        // Wait up to 4 seconds for graceful exit
         for _ in 0..40 {
             if !is_pid_alive(pid) {
                 break;
@@ -300,8 +523,13 @@ pub fn start_service(project: &ProjectConfig, service: &str) -> Result<u32> {
     match service {
         "php" => start_php(project),
         "mysql" => start_mysql(project),
+        "postgres" => start_postgres(project),
         "redis" => start_redis(project),
-        other => bail!("Unknown service '{}'. Expected php, mysql, or redis.", other),
+        "mailpit" => start_mailpit(project),
+        other => bail!(
+            "Unknown service '{}'. Expected php, mysql, postgres, redis, or mailpit.",
+            other
+        ),
     }
 }
 
@@ -309,8 +537,14 @@ pub fn start_project(project: &ProjectConfig) -> Result<ProjectStatus> {
     if project.mysql.enabled {
         start_mysql(project)?;
     }
+    if project.postgres.enabled {
+        start_postgres(project)?;
+    }
     if project.redis.enabled {
         start_redis(project)?;
+    }
+    if project.mailpit.enabled {
+        start_mailpit(project)?;
     }
     if project.php.enabled {
         start_php(project)?;
@@ -319,8 +553,11 @@ pub fn start_project(project: &ProjectConfig) -> Result<ProjectStatus> {
 }
 
 pub fn stop_project(project: &ProjectConfig) -> Result<ProjectStatus> {
-    for svc in ["php", "redis", "mysql"] {
+    for svc in ["php", "mailpit", "redis", "postgres", "mysql"] {
         let _ = stop_service(&project.id, svc);
+    }
+    if let Ok(dirs) = ensure_project_dirs(&project.id) {
+        let _ = fs::remove_file(dirs.pids_dir.join("started_at"));
     }
     project_status(project)
 }
@@ -333,6 +570,31 @@ pub fn stop_all_projects() -> Result<()> {
     Ok(())
 }
 
+pub fn check_auto_sleep() -> Result<Vec<String>> {
+    let reg = load_registry()?;
+    let now = now_unix_secs();
+    let mut slept = Vec::new();
+
+    for p in &reg.projects {
+        if p.auto_sleep_minutes == 0 {
+            continue;
+        }
+        let dirs = ensure_project_dirs(&p.id)?;
+        let st = project_status(p)?;
+        if st.running_services == 0 {
+            continue;
+        }
+        if let Some(started) = read_started_at(&dirs.pids_dir) {
+            let elapsed_mins = now.saturating_sub(started) / 60;
+            if elapsed_mins >= u64::from(p.auto_sleep_minutes) {
+                let _ = stop_project(p);
+                slept.push(p.id.clone());
+            }
+        }
+    }
+    Ok(slept)
+}
+
 pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
     let dirs = ensure_project_dirs(&project.id)?;
 
@@ -342,7 +604,13 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
     let mysql_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mysql"))
         .map(get_process_metrics)
         .unwrap_or_default();
+    let pg_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "postgres"))
+        .map(get_process_metrics)
+        .unwrap_or_default();
     let redis_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "redis"))
+        .map(get_process_metrics)
+        .unwrap_or_default();
+    let mailpit_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mailpit"))
         .map(get_process_metrics)
         .unwrap_or_default();
 
@@ -353,6 +621,7 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
             port: project.php.port,
             memory_limit: project.php.memory_limit.clone(),
             endpoint: format!("http://127.0.0.1:{}", project.php.port),
+            port_conflict: project.php.enabled && !php_metrics.running && is_port_busy(project.php.port),
             metrics: php_metrics,
         },
         ServiceStatus {
@@ -360,8 +629,24 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
             enabled: project.mysql.enabled,
             port: project.mysql.port,
             memory_limit: project.mysql.buffer_pool_size.clone(),
-            endpoint: format!("mysql://root@127.0.0.1:{}/{}", project.mysql.port, project.mysql.database),
+            endpoint: format!(
+                "mysql://root@127.0.0.1:{}/{}",
+                project.mysql.port, project.mysql.database
+            ),
+            port_conflict: project.mysql.enabled && !mysql_metrics.running && is_port_busy(project.mysql.port),
             metrics: mysql_metrics,
+        },
+        ServiceStatus {
+            name: "postgres".to_string(),
+            enabled: project.postgres.enabled,
+            port: project.postgres.port,
+            memory_limit: project.postgres.shared_buffers.clone(),
+            endpoint: format!(
+                "postgresql://{}@127.0.0.1:{}/{}",
+                project.postgres.user, project.postgres.port, project.postgres.database
+            ),
+            port_conflict: project.postgres.enabled && !pg_metrics.running && is_port_busy(project.postgres.port),
+            metrics: pg_metrics,
         },
         ServiceStatus {
             name: "redis".to_string(),
@@ -369,7 +654,19 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
             port: project.redis.port,
             memory_limit: project.redis.maxmemory.clone(),
             endpoint: format!("redis://127.0.0.1:{}", project.redis.port),
+            port_conflict: project.redis.enabled && !redis_metrics.running && is_port_busy(project.redis.port),
             metrics: redis_metrics,
+        },
+        ServiceStatus {
+            name: "mailpit".to_string(),
+            enabled: project.mailpit.enabled,
+            port: project.mailpit.ui_port,
+            memory_limit: "SMTP ".to_string() + &project.mailpit.smtp_port.to_string(),
+            endpoint: format!("http://127.0.0.1:{}", project.mailpit.ui_port),
+            port_conflict: project.mailpit.enabled
+                && !mailpit_metrics.running
+                && (is_port_busy(project.mailpit.ui_port) || is_port_busy(project.mailpit.smtp_port)),
+            metrics: mailpit_metrics,
         },
     ];
 
@@ -384,6 +681,7 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
         disk_mb,
         total_ram_mb,
         running_services,
+        env_snippet: generate_env_snippet(project),
         services,
     })
 }
@@ -398,11 +696,13 @@ pub fn global_status() -> Result<GlobalStatus> {
         (projects.iter().map(|p| p.total_ram_mb).sum::<f64>() * 10.0).round() / 10.0;
     let total_disk_mb = (projects.iter().map(|p| p.disk_mb).sum::<f64>() * 10.0).round() / 10.0;
     let running_projects = projects.iter().filter(|p| p.running_services > 0).count();
+    let host_vm = detect_host_vm_usage();
 
     Ok(GlobalStatus {
         total_ram_mb,
         total_disk_mb,
         running_projects,
+        host_vm,
         projects,
     })
 }
@@ -411,8 +711,8 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
         let mut combined = String::new();
-        for svc in ["php", "mysql", "redis"] {
-            let text = tail_file(&log_file(&dirs.logs_dir, svc), lines / 3 + 10);
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit"] {
+            let text = tail_file(&log_file(&dirs.logs_dir, svc), lines / 4 + 10);
             if !text.is_empty() {
                 combined.push_str(&format!("=== {} ===\n{}\n\n", svc.to_uppercase(), text));
             }
@@ -425,7 +725,7 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
 pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
-        for svc in ["php", "mysql", "redis"] {
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit"] {
             let _ = fs::write(log_file(&dirs.logs_dir, svc), "");
         }
     } else {

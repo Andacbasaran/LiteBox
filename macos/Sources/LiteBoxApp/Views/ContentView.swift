@@ -6,12 +6,16 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             sidebar
-                .navigationSplitViewColumnWidth(min: 230, ideal: 255, max: 300)
+                .navigationSplitViewColumnWidth(min: 245, ideal: 270, max: 320)
         } detail: {
             detailView
         }
         .sheet(isPresented: $appState.showingNewProjectSheet) {
-            NewProjectSheet()
+            NewProjectSheet(existing: nil)
+                .environmentObject(appState)
+        }
+        .sheet(item: $appState.editingProject) { proj in
+            NewProjectSheet(existing: proj)
                 .environmentObject(appState)
         }
         .alert("LiteBox", isPresented: Binding(
@@ -25,31 +29,42 @@ struct ContentView: View {
             Text(appState.errorMessage ?? "")
         }
         .overlay(alignment: .bottomTrailing) {
-            if appState.isBusy {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(appState.busyLabel)
-                        .font(.caption)
+            VStack(alignment: .trailing, spacing: 8) {
+                if let toast = appState.toastMessage {
+                    Label(toast, systemImage: "checkmark.circle.fill")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .shadow(radius: 4)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .shadow(radius: 4)
-                .padding(16)
+                if appState.isBusy {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(appState.busyLabel)
+                            .font(.caption)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .shadow(radius: 4)
+                }
             }
+            .padding(16)
         }
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
             // Live RAM + SSD summary card
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("LiteBox", systemImage: "shippingbox.fill")
                         .font(.headline)
                     Spacer()
-                    Text("VM Yok")
+                    Text("v0.2 · VM Yok")
                         .font(.caption2.bold())
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -59,7 +74,7 @@ struct ContentView: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Canlı RAM")
+                        Text("LiteBox RAM")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Text(String(format: "%.1f MB", appState.globalStatus.total_ram_mb))
@@ -74,6 +89,23 @@ struct ContentView: View {
                         Text(String(format: "%.1f MB", appState.globalStatus.total_disk_mb))
                             .font(.system(.subheadline, design: .monospaced).bold())
                     }
+                }
+
+                if appState.globalStatus.host_vm.running {
+                    let vm = appState.globalStatus.host_vm
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                        Text("\(vm.runtime_name): \(String(format: "%.0f MB", vm.rss_mb))")
+                            .font(.caption2.monospaced().bold())
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
                 }
             }
             .padding(12)
@@ -95,8 +127,8 @@ struct ContentView: View {
                                     .font(.body.weight(.medium))
                                     .lineLimit(1)
                                 Text(project.running_services > 0
-                                     ? String(format: "%.1f MB RAM", project.total_ram_mb)
-                                     : "Durduruldu")
+                                     ? String(format: "%.1f MB RAM • %d servis", project.total_ram_mb, project.running_services)
+                                     : "Durduruldu (0 MB)")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                             }
@@ -115,34 +147,44 @@ struct ContentView: View {
 
             Divider()
 
-            HStack {
-                Button {
-                    appState.showingNewProjectSheet = true
-                } label: {
-                    Label("Yeni Proje", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-
-                Spacer()
-
-                if appState.globalStatus.running_projects > 0 {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
                     Button {
-                        Task { await appState.stopAll() }
+                        appState.showingNewProjectSheet = true
                     } label: {
-                        Image(systemName: "stop.circle")
+                        Label("Yeni Proje", systemImage: "plus")
+                            .frame(maxWidth: .infinity)
                     }
-                    .help("Tüm servisleri durdur")
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+
+                    Button {
+                        appState.importDockerCompose()
+                    } label: {
+                        Image(systemName: "square.and.arrow.down")
+                    }
+                    .help("docker-compose.yml dosyasından içe aktar")
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if appState.globalStatus.running_projects > 0 {
+                        Button {
+                            Task { await appState.stopAll() }
+                        } label: {
+                            Image(systemName: "stop.circle")
+                        }
+                        .help("Tüm servisleri durdur")
+                        .buttonStyle(.borderless)
+                    }
+
+                    Button {
+                        Task { await appState.refreshAll() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("Yenile")
                     .buttonStyle(.borderless)
                 }
-
-                Button {
-                    Task { await appState.refreshAll() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Yenile")
-                .buttonStyle(.borderless)
             }
             .padding(10)
         }
@@ -171,17 +213,27 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
             Text("LiteBox'a Hoş Geldin")
                 .font(.title2.bold())
-            Text("VM ve Docker RAM yükü olmadan, SSD izole klasörlerle PHP, MySQL ve Redis çalıştır.")
+            Text("Docker Desktop veya OrbStack olmadan, SSD izole klasörlerle PHP, MySQL, PostgreSQL, Redis ve Mailpit çalıştır.")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 400)
-            Button {
-                appState.showingNewProjectSheet = true
-            } label: {
-                Label("İlk Projeni Ekle", systemImage: "plus")
+                .frame(maxWidth: 440)
+            HStack(spacing: 10) {
+                Button {
+                    appState.showingNewProjectSheet = true
+                } label: {
+                    Label("Yeni Proje Ekle", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Button {
+                    appState.importDockerCompose()
+                } label: {
+                    Label("docker-compose.yml İçe Aktar", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -5,8 +5,12 @@ struct NewProjectSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) var dismiss
 
+    let existing: ProjectConfig?
+
     @State private var name = ""
     @State private var path = ""
+    @State private var autoSleepMinutes = 30
+
     @State private var phpEnabled = true
     @State private var phpVersion = "auto"
     @State private var phpPort = "8000"
@@ -18,9 +22,19 @@ struct NewProjectSheet: View {
     @State private var mysqlBufferPool = "64M"
     @State private var mysqlDb = "app"
 
+    @State private var postgresEnabled = false
+    @State private var postgresPort = "5432"
+    @State private var postgresSharedBuffers = "32MB"
+    @State private var postgresDb = "app"
+    @State private var postgresUser = "postgres"
+
     @State private var redisEnabled = false
     @State private var redisPort = "6379"
     @State private var redisMaxmemory = "32mb"
+
+    @State private var mailpitEnabled = false
+    @State private var mailpitSmtpPort = "1025"
+    @State private var mailpitUiPort = "8025"
 
     private var availablePhpVersions: [String] {
         var opts = ["auto"]
@@ -38,9 +52,18 @@ struct NewProjectSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Yeni LiteBox Projesi")
+                Text(existing == nil ? "Yeni LiteBox Projesi" : "Projeyi Düzenle: \(existing?.name ?? "")")
                     .font(.title3.bold())
                 Spacer()
+                if existing == nil {
+                    Button {
+                        dismiss()
+                        appState.importDockerCompose()
+                    } label: {
+                        Label("docker-compose.yml İçe Aktar", systemImage: "square.and.arrow.down")
+                    }
+                    .controlSize(.small)
+                }
             }
             .padding(16)
 
@@ -51,9 +74,13 @@ struct NewProjectSheet: View {
                     TextField("Proje Adı (örn: eticaret)", text: $name)
                     HStack {
                         TextField("Proje Klasörü", text: $path)
-                        Button("Seç...") {
-                            pickFolder()
-                        }
+                        Button("Seç...") { pickFolder() }
+                    }
+                    Picker("Otomatik Uyku (Auto-Sleep)", selection: $autoSleepMinutes) {
+                        Text("Kapalı").tag(0)
+                        Text("15 dakika sonra 0 MB").tag(15)
+                        Text("30 dakika sonra 0 MB (Önerilen)").tag(30)
+                        Text("60 dakika sonra 0 MB").tag(60)
                     }
                 }
 
@@ -85,7 +112,21 @@ struct NewProjectSheet: View {
                             Text("64M (Önerilen)").tag("64M")
                             Text("128M").tag("128M")
                         }
-                        TextField("Varsayılan DB Adı", text: $mysqlDb)
+                        TextField("Otomatik Oluşturulacak DB Adı", text: $mysqlDb)
+                    }
+                }
+
+                Section("PostgreSQL (İzole SSD Datadir)") {
+                    Toggle("PostgreSQL Aktif", isOn: $postgresEnabled)
+                    if postgresEnabled {
+                        TextField("Port", text: $postgresPort)
+                        Picker("Shared Buffers (RAM)", selection: $postgresSharedBuffers) {
+                            Text("16MB (Ultra Hafif)").tag("16MB")
+                            Text("32MB (Önerilen)").tag("32MB")
+                            Text("64MB").tag("64MB")
+                        }
+                        TextField("Veritabanı Adı", text: $postgresDb)
+                        TextField("Kullanıcı Adı", text: $postgresUser)
                     }
                 }
 
@@ -101,6 +142,14 @@ struct NewProjectSheet: View {
                         }
                     }
                 }
+
+                Section("Mailpit (Yerel E-posta Test Sunucusu)") {
+                    Toggle("Mailpit Aktif", isOn: $mailpitEnabled)
+                    if mailpitEnabled {
+                        TextField("SMTP Port", text: $mailpitSmtpPort)
+                        TextField("Web UI Port", text: $mailpitUiPort)
+                    }
+                }
             }
             .formStyle(.grouped)
 
@@ -108,18 +157,18 @@ struct NewProjectSheet: View {
 
             HStack {
                 Spacer()
-                Button("İptal") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
+                Button("İptal") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
 
-                Button("Projeyi Oluştur") {
+                Button(existing == nil ? "Projeyi Oluştur" : "Değişiklikleri Kaydet") {
                     let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cleanPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
-                        await appState.addProject(
+                        await appState.saveProject(
+                            id: existing?.id ?? "",
                             name: cleanName,
                             path: cleanPath,
+                            autoSleepMinutes: autoSleepMinutes,
                             phpEnabled: phpEnabled,
                             phpVersion: phpVersion,
                             phpPort: Int(phpPort) ?? 8000,
@@ -129,9 +178,17 @@ struct NewProjectSheet: View {
                             mysqlPort: Int(mysqlPort) ?? 3306,
                             mysqlBufferPool: mysqlBufferPool,
                             mysqlDb: mysqlDb,
+                            postgresEnabled: postgresEnabled,
+                            postgresPort: Int(postgresPort) ?? 5432,
+                            postgresSharedBuffers: postgresSharedBuffers,
+                            postgresDb: postgresDb,
+                            postgresUser: postgresUser,
                             redisEnabled: redisEnabled,
                             redisPort: Int(redisPort) ?? 6379,
-                            redisMaxmemory: redisMaxmemory
+                            redisMaxmemory: redisMaxmemory,
+                            mailpitEnabled: mailpitEnabled,
+                            mailpitSmtpPort: Int(mailpitSmtpPort) ?? 1025,
+                            mailpitUiPort: Int(mailpitUiPort) ?? 8025
                         )
                         dismiss()
                     }
@@ -142,7 +199,34 @@ struct NewProjectSheet: View {
             }
             .padding(14)
         }
-        .frame(width: 500, height: 610)
+        .frame(width: 540, height: 670)
+        .onAppear {
+            if let e = existing {
+                name = e.name
+                path = e.path
+                autoSleepMinutes = e.auto_sleep_minutes
+                phpEnabled = e.php.enabled
+                phpVersion = e.php.version
+                phpPort = String(e.php.port)
+                phpMemory = e.php.memory_limit
+                docroot = e.php.docroot ?? ""
+                mysqlEnabled = e.mysql.enabled
+                mysqlPort = String(e.mysql.port)
+                mysqlBufferPool = e.mysql.buffer_pool_size
+                mysqlDb = e.mysql.database
+                postgresEnabled = e.postgres.enabled
+                postgresPort = String(e.postgres.port)
+                postgresSharedBuffers = e.postgres.shared_buffers
+                postgresDb = e.postgres.database
+                postgresUser = e.postgres.user
+                redisEnabled = e.redis.enabled
+                redisPort = String(e.redis.port)
+                redisMaxmemory = e.redis.maxmemory
+                mailpitEnabled = e.mailpit.enabled
+                mailpitSmtpPort = String(e.mailpit.smtp_port)
+                mailpitUiPort = String(e.mailpit.ui_port)
+            }
+        }
     }
 
     private func pickFolder() {

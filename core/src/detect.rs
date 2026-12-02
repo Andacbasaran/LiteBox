@@ -18,7 +18,9 @@ pub struct RuntimeReport {
     pub brew_path: Option<String>,
     pub php_versions: Vec<BinaryInfo>,
     pub mysql: BinaryInfo,
+    pub postgres: BinaryInfo,
     pub redis: BinaryInfo,
+    pub mailpit: BinaryInfo,
 }
 
 pub fn homebrew_prefix() -> PathBuf {
@@ -53,7 +55,6 @@ fn run_version(bin: &Path, args: &[&str]) -> String {
 }
 
 fn parse_php_short_version(line: &str) -> String {
-    // "PHP 8.4.12 (cli) ..." -> "8.4"
     for token in line.split_whitespace() {
         let parts: Vec<&str> = token.split('.').collect();
         if parts.len() >= 2
@@ -71,7 +72,6 @@ pub fn detect_php_versions() -> Vec<BinaryInfo> {
     let mut found: Vec<BinaryInfo> = Vec::new();
     let mut seen_paths: Vec<String> = Vec::new();
 
-    // 1. Default brew php
     let default_php = prefix.join("bin/php");
     if default_php.exists() {
         let line = run_version(&default_php, &["-v"]);
@@ -90,7 +90,6 @@ pub fn detect_php_versions() -> Vec<BinaryInfo> {
         });
     }
 
-    // 2. Versioned kegs in /opt/homebrew/opt/php@*
     let opt_dir = prefix.join("opt");
     if let Ok(entries) = std::fs::read_dir(&opt_dir) {
         for entry in entries.flatten() {
@@ -191,6 +190,64 @@ pub fn detect_mysql() -> BinaryInfo {
     }
 }
 
+pub fn find_mysql_client() -> Option<PathBuf> {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/mysql"),
+        prefix.join("opt/mysql/bin/mysql"),
+        prefix.join("opt/mysql@8.4/bin/mysql"),
+        prefix.join("opt/mariadb/bin/mariadb"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
+pub fn detect_postgres() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let mut candidates = vec![
+        prefix.join("bin/postgres"),
+        prefix.join("opt/postgresql@17/bin/postgres"),
+        prefix.join("opt/postgresql@16/bin/postgres"),
+        prefix.join("opt/postgresql@15/bin/postgres"),
+        prefix.join("opt/postgresql@14/bin/postgres"),
+    ];
+    let opt_dir = prefix.join("opt");
+    if let Ok(entries) = std::fs::read_dir(&opt_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.starts_with("postgresql") {
+                candidates.push(entry.path().join("bin/postgres"));
+            }
+        }
+    }
+    for c in candidates {
+        if c.exists() {
+            let ver = run_version(&c, &["--version"]);
+            return BinaryInfo {
+                name: "PostgreSQL".to_string(),
+                version: ver,
+                path: c.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "postgresql@16".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "PostgreSQL".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "postgresql@16".to_string(),
+    }
+}
+
+pub fn find_postgres_bin_dir() -> Option<PathBuf> {
+    let info = detect_postgres();
+    if !info.installed {
+        return None;
+    }
+    PathBuf::from(info.path).parent().map(|p| p.to_path_buf())
+}
+
 pub fn detect_redis() -> BinaryInfo {
     let prefix = homebrew_prefix();
     let candidates = [
@@ -218,6 +275,33 @@ pub fn detect_redis() -> BinaryInfo {
     }
 }
 
+pub fn detect_mailpit() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/mailpit"),
+        prefix.join("opt/mailpit/bin/mailpit"),
+    ];
+    for c in candidates {
+        if c.exists() {
+            let ver = run_version(&c, &["version"]);
+            return BinaryInfo {
+                name: "Mailpit".to_string(),
+                version: ver,
+                path: c.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "mailpit".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "Mailpit".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "mailpit".to_string(),
+    }
+}
+
 pub fn detect_all() -> RuntimeReport {
     let brew = find_brew();
     RuntimeReport {
@@ -225,19 +309,32 @@ pub fn detect_all() -> RuntimeReport {
         brew_path: brew.map(|p| p.to_string_lossy().to_string()),
         php_versions: detect_php_versions(),
         mysql: detect_mysql(),
+        postgres: detect_postgres(),
         redis: detect_redis(),
+        mailpit: detect_mailpit(),
     }
 }
 
 pub fn install_formula(formula: &str) -> Result<String> {
-    let allowed = ["php", "php@8.4", "php@8.3", "php@8.2", "php@8.1", "mysql", "mysql@8.4", "redis"];
+    let allowed = [
+        "php",
+        "php@8.4",
+        "php@8.3",
+        "php@8.2",
+        "php@8.1",
+        "mysql",
+        "mysql@8.4",
+        "postgresql@16",
+        "postgresql@17",
+        "postgresql",
+        "redis",
+        "mailpit",
+    ];
     if !allowed.contains(&formula) {
         bail!("Unsupported Homebrew formula: {}", formula);
     }
     let brew = find_brew().ok_or_else(|| anyhow::anyhow!("Homebrew is not installed"))?;
-    let output = Command::new(brew)
-        .args(["install", formula])
-        .output()?;
+    let output = Command::new(brew).args(["install", formula]).output()?;
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {

@@ -2,6 +2,16 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **1-Click `docker-compose.yml` Importer:** Parses `docker-compose.yml` / `compose.yaml` to automatically configure PHP, MySQL, PostgreSQL, Redis, and Mailpit with automatic port-conflict resolution.
+- **PostgreSQL & Mailpit Support:** Low-RAM PostgreSQL (`shared_buffers=32MB`) with isolated SSD datadir + Mailpit local SMTP/Web UI catcher.
+- **Auto-Database Creation:** Automatically runs `CREATE DATABASE IF NOT EXISTS` on MySQL and `createdb` on PostgreSQL when starting a project.
+- **Live Docker Desktop / OrbStack RAM Monitor:** Measures real-time RAM used by running VM runtimes on macOS right inside LiteBox.
+- **Auto-Sleep (Scale-to-Zero):** Automatically stops idle projects after 15/30/60 minutes to drop RAM back to 0 MB.
+- **Developer Comforts:** Edit existing projects, Port Conflict Guard, 1-click `.env` snippet copy, and 1-click Terminal launchers (Project Shell, MySQL CLI, PostgreSQL `psql`, Redis CLI).
+
 ## [0.1.0] - 2026-12-02
 
 ### Added
