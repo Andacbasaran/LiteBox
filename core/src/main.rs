@@ -1,0 +1,372 @@
+mod config;
+mod detect;
+mod metrics;
+mod services;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use config::{
+    add_or_update_project, find_project, load_registry, remove_project, slugify, MysqlConfig,
+    PhpConfig, ProjectConfig, RedisConfig,
+};
+use serde_json::json;
+
+#[derive(Parser)]
+#[command(name = "litebox", version, about = "Ultra-lightweight native macOS stack runner (PHP, MySQL, Redis)")]
+struct Cli {
+    /// Emit machine-readable JSON output
+    #[arg(long, global = true)]
+    json: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Detect installed Homebrew binaries (PHP versions, MySQL, Redis)
+    Detect,
+
+    /// Install a missing service via Homebrew (php, php@8.3, mysql, redis)
+    Install { formula: String },
+
+    /// List all projects with live RAM and SSD usage
+    Status {
+        /// Optional project id or name
+        project: Option<String>,
+    },
+
+    /// Register or update a project
+    Add {
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long, default_value = "")]
+        id: String,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        php: bool,
+        #[arg(long, default_value = "auto")]
+        php_version: String,
+        #[arg(long, default_value_t = 8000)]
+        php_port: u16,
+        #[arg(long, default_value = "128M")]
+        php_memory: String,
+        #[arg(long)]
+        docroot: Option<String>,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        mysql: bool,
+        #[arg(long, default_value_t = 3306)]
+        mysql_port: u16,
+        #[arg(long, default_value = "64M")]
+        mysql_buffer_pool: String,
+        #[arg(long, default_value = "app")]
+        mysql_db: String,
+        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+        redis: bool,
+        #[arg(long, default_value_t = 6379)]
+        redis_port: u16,
+        #[arg(long, default_value = "32mb")]
+        redis_maxmemory: String,
+        #[arg(long, default_value_t = 0)]
+        auto_sleep: u32,
+    },
+
+    /// Remove a project from LiteBox
+    Remove {
+        project: String,
+        #[arg(long)]
+        delete_data: bool,
+    },
+
+    /// Start all enabled services (or one service) for a project
+    Up {
+        project: String,
+        #[arg(long)]
+        service: Option<String>,
+    },
+
+    /// Stop all services (or one service) for a project
+    Down {
+        project: String,
+        #[arg(long)]
+        service: Option<String>,
+    },
+
+    /// Stop all running services across all projects
+    DownAll,
+
+    /// Restart a project or a single service
+    Restart {
+        project: String,
+        #[arg(long)]
+        service: Option<String>,
+    },
+
+    /// Show recent logs for a project
+    Logs {
+        project: String,
+        #[arg(long, default_value = "all")]
+        service: String,
+        #[arg(long, default_value_t = 120)]
+        lines: usize,
+    },
+
+    /// Clear logs for a project
+    ClearLogs {
+        project: String,
+        #[arg(long, default_value = "all")]
+        service: String,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let json_mode = cli.json;
+
+    if let Err(err) = run(cli) {
+        if json_mode {
+            println!("{}", json!({ "ok": false, "error": err.to_string() }));
+        } else {
+            eprintln!("Error: {}", err);
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.command {
+        Commands::Detect => {
+            let report = detect::detect_all();
+            if cli.json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!(
+                    "Homebrew: {}",
+                    report.brew_path.as_deref().unwrap_or("Not installed")
+                );
+                for php in &report.php_versions {
+                    println!("  PHP   : {} ({})", php.name, if php.installed { &php.path } else { "missing" });
+                }
+                println!(
+                    "  MySQL : {} ({})",
+                    report.mysql.version,
+                    if report.mysql.installed { &report.mysql.path } else { "missing" }
+                );
+                println!(
+                    "  Redis : {} ({})",
+                    report.redis.version,
+                    if report.redis.installed { &report.redis.path } else { "missing" }
+                );
+            }
+        }
+        Commands::Install { formula } => {
+            let out = detect::install_formula(&formula)?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "formula": formula, "output": out }));
+            } else {
+                println!("Installed {}:\n{}", formula, out);
+            }
+        }
+        Commands::Status { project } => {
+            if let Some(proj_key) = project {
+                let reg = load_registry()?;
+                let proj = find_project(&reg, &proj_key)?;
+                let st = services::project_status(proj)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    print_project_status(&st);
+                }
+            } else {
+                let global = services::global_status()?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&global)?);
+                } else {
+                    println!(
+                        "LiteBox — {} active project(s) | Total RAM: {:.1} MB | SSD: {:.1} MB\n",
+                        global.running_projects, global.total_ram_mb, global.total_disk_mb
+                    );
+                    for p in &global.projects {
+                        print_project_status(p);
+                    }
+                }
+            }
+        }
+        Commands::Add {
+            name,
+            path,
+            id,
+            php,
+            php_version,
+            php_port,
+            php_memory,
+            docroot,
+            mysql,
+            mysql_port,
+            mysql_buffer_pool,
+            mysql_db,
+            redis,
+            redis_port,
+            redis_maxmemory,
+            auto_sleep,
+        } => {
+            let project_id = if id.trim().is_empty() {
+                slugify(&name)
+            } else {
+                slugify(&id)
+            };
+            let cfg = ProjectConfig {
+                id: project_id,
+                name,
+                path,
+                auto_sleep_minutes: auto_sleep,
+                php: PhpConfig {
+                    enabled: php,
+                    version: php_version,
+                    port: php_port,
+                    memory_limit: php_memory,
+                    docroot,
+                },
+                mysql: MysqlConfig {
+                    enabled: mysql,
+                    port: mysql_port,
+                    buffer_pool_size: mysql_buffer_pool,
+                    database: mysql_db,
+                },
+                redis: RedisConfig {
+                    enabled: redis,
+                    port: redis_port,
+                    maxmemory: redis_maxmemory,
+                },
+            };
+            let saved = add_or_update_project(cfg)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&saved)?);
+            } else {
+                println!("Saved project '{}' ({})", saved.name, saved.id);
+            }
+        }
+        Commands::Remove {
+            project,
+            delete_data,
+        } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?.clone();
+            let _ = services::stop_project(&proj);
+            remove_project(&proj.id, delete_data)?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "removed": proj.id }));
+            } else {
+                println!("Removed project '{}'", proj.name);
+            }
+        }
+        Commands::Up { project, service } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            if let Some(svc) = service {
+                services::start_service(proj, &svc)?;
+                let st = services::project_status(proj)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    println!("Started {} for '{}'", svc, proj.name);
+                }
+            } else {
+                let st = services::start_project(proj)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    print_project_status(&st);
+                }
+            }
+        }
+        Commands::Down { project, service } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            if let Some(svc) = service {
+                services::stop_service(&proj.id, &svc)?;
+                let st = services::project_status(proj)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    println!("Stopped {} for '{}'", svc, proj.name);
+                }
+            } else {
+                let st = services::stop_project(proj)?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    print_project_status(&st);
+                }
+            }
+        }
+        Commands::DownAll => {
+            services::stop_all_projects()?;
+            if cli.json {
+                println!("{}", json!({ "ok": true }));
+            } else {
+                println!("Stopped all LiteBox services.");
+            }
+        }
+        Commands::Restart { project, service } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            if let Some(svc) = service {
+                services::stop_service(&proj.id, &svc)?;
+                services::start_service(proj, &svc)?;
+            } else {
+                services::stop_project(proj)?;
+                services::start_project(proj)?;
+            }
+            let st = services::project_status(proj)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&st)?);
+            } else {
+                print_project_status(&st);
+            }
+        }
+        Commands::Logs {
+            project,
+            service,
+            lines,
+        } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let text = services::read_logs(&proj.id, &service, lines)?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "logs": text }));
+            } else {
+                println!("{}", text);
+            }
+        }
+        Commands::ClearLogs { project, service } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            services::clear_logs(&proj.id, &service)?;
+            if cli.json {
+                println!("{}", json!({ "ok": true }));
+            } else {
+                println!("Cleared logs for '{}'", proj.name);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn print_project_status(p: &services::ProjectStatus) {
+    println!(
+        "[{}] {} — RAM: {:.1} MB | SSD: {:.1} MB",
+        p.config.id, p.config.name, p.total_ram_mb, p.disk_mb
+    );
+    for s in &p.services {
+        if !s.enabled && !s.metrics.running {
+            continue;
+        }
+        let state = if s.metrics.running { "UP  " } else { "DOWN" };
+        println!(
+            "  {} {:<5} port:{:<5} RAM:{:>5.1} MB  {}",
+            state, s.name, s.port, s.metrics.rss_mb, s.endpoint
+        );
+    }
+}

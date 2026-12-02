@@ -1,0 +1,13 @@
+# Rust
+core/target/
+**/*.rs.bk
+
+# Swift
+macos/.build/
+macos/.swiftpm/
+
+# Build output
+dist/
+
+# macOS
+.DS_Store

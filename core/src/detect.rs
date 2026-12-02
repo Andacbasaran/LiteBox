@@ -1,0 +1,247 @@
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BinaryInfo {
+    pub name: String,
+    pub version: String,
+    pub path: String,
+    pub installed: bool,
+    pub brew_formula: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RuntimeReport {
+    pub brew_installed: bool,
+    pub brew_path: Option<String>,
+    pub php_versions: Vec<BinaryInfo>,
+    pub mysql: BinaryInfo,
+    pub redis: BinaryInfo,
+}
+
+pub fn homebrew_prefix() -> PathBuf {
+    if Path::new("/opt/homebrew").exists() {
+        PathBuf::from("/opt/homebrew")
+    } else {
+        PathBuf::from("/usr/local")
+    }
+}
+
+pub fn find_brew() -> Option<PathBuf> {
+    let candidates = [
+        homebrew_prefix().join("bin/brew"),
+        PathBuf::from("/opt/homebrew/bin/brew"),
+        PathBuf::from("/usr/local/bin/brew"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
+fn run_version(bin: &Path, args: &[&str]) -> String {
+    Command::new(bin)
+        .args(args)
+        .output()
+        .ok()
+        .and_then(|o| {
+            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            let text = if !stdout.is_empty() { stdout } else { stderr };
+            text.lines().next().map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+fn parse_php_short_version(line: &str) -> String {
+    // "PHP 8.4.12 (cli) ..." -> "8.4"
+    for token in line.split_whitespace() {
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() >= 2
+            && parts[0].chars().all(|c| c.is_ascii_digit())
+            && parts[1].chars().all(|c| c.is_ascii_digit())
+        {
+            return format!("{}.{}", parts[0], parts[1]);
+        }
+    }
+    "unknown".to_string()
+}
+
+pub fn detect_php_versions() -> Vec<BinaryInfo> {
+    let prefix = homebrew_prefix();
+    let mut found: Vec<BinaryInfo> = Vec::new();
+    let mut seen_paths: Vec<String> = Vec::new();
+
+    // 1. Default brew php
+    let default_php = prefix.join("bin/php");
+    if default_php.exists() {
+        let line = run_version(&default_php, &["-v"]);
+        let short = parse_php_short_version(&line);
+        let path_str = default_php.to_string_lossy().to_string();
+        let canonical = std::fs::canonicalize(&default_php)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| path_str.clone());
+        seen_paths.push(canonical);
+        found.push(BinaryInfo {
+            name: format!("php {}", short),
+            version: line,
+            path: path_str,
+            installed: true,
+            brew_formula: "php".to_string(),
+        });
+    }
+
+    // 2. Versioned kegs in /opt/homebrew/opt/php@*
+    let opt_dir = prefix.join("opt");
+    if let Ok(entries) = std::fs::read_dir(&opt_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.starts_with("php@") {
+                let bin = entry.path().join("bin/php");
+                if bin.exists() {
+                    let path_str = bin.to_string_lossy().to_string();
+                    let canonical = std::fs::canonicalize(&bin)
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_else(|_| path_str.clone());
+                    if !seen_paths.contains(&canonical) {
+                        let line = run_version(&bin, &["-v"]);
+                        let short = fname.trim_start_matches("php@").to_string();
+                        seen_paths.push(canonical);
+                        found.push(BinaryInfo {
+                            name: format!("php {}", short),
+                            version: line,
+                            path: path_str,
+                            installed: true,
+                            brew_formula: fname,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    if found.is_empty() {
+        found.push(BinaryInfo {
+            name: "php".to_string(),
+            version: "Not installed".to_string(),
+            path: String::new(),
+            installed: false,
+            brew_formula: "php".to_string(),
+        });
+    }
+
+    found
+}
+
+pub fn resolve_php_binary(requested_version: &str) -> Option<PathBuf> {
+    let versions = detect_php_versions();
+    if requested_version == "auto" || requested_version.is_empty() {
+        return versions
+            .into_iter()
+            .find(|v| v.installed)
+            .map(|v| PathBuf::from(v.path));
+    }
+
+    versions
+        .into_iter()
+        .find(|v| {
+            v.installed
+                && (v.name.contains(requested_version)
+                    || v.version.contains(requested_version)
+                    || v.brew_formula.ends_with(requested_version))
+        })
+        .map(|v| PathBuf::from(v.path))
+        .or_else(|| {
+            let prefix = homebrew_prefix();
+            let direct = prefix.join(format!("opt/php@{}/bin/php", requested_version));
+            if direct.exists() {
+                Some(direct)
+            } else {
+                None
+            }
+        })
+}
+
+pub fn detect_mysql() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/mysqld"),
+        prefix.join("opt/mysql/bin/mysqld"),
+        prefix.join("opt/mysql@8.4/bin/mysqld"),
+        prefix.join("opt/mysql@8.0/bin/mysqld"),
+        prefix.join("opt/mariadb/bin/mariadbd"),
+    ];
+    for c in candidates {
+        if c.exists() {
+            let ver = run_version(&c, &["--version"]);
+            return BinaryInfo {
+                name: "MySQL".to_string(),
+                version: ver,
+                path: c.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "mysql".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "MySQL".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "mysql".to_string(),
+    }
+}
+
+pub fn detect_redis() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/redis-server"),
+        prefix.join("opt/redis/bin/redis-server"),
+    ];
+    for c in candidates {
+        if c.exists() {
+            let ver = run_version(&c, &["--version"]);
+            return BinaryInfo {
+                name: "Redis".to_string(),
+                version: ver,
+                path: c.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "redis".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "Redis".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "redis".to_string(),
+    }
+}
+
+pub fn detect_all() -> RuntimeReport {
+    let brew = find_brew();
+    RuntimeReport {
+        brew_installed: brew.is_some(),
+        brew_path: brew.map(|p| p.to_string_lossy().to_string()),
+        php_versions: detect_php_versions(),
+        mysql: detect_mysql(),
+        redis: detect_redis(),
+    }
+}
+
+pub fn install_formula(formula: &str) -> Result<String> {
+    let allowed = ["php", "php@8.4", "php@8.3", "php@8.2", "php@8.1", "mysql", "mysql@8.4", "redis"];
+    if !allowed.contains(&formula) {
+        bail!("Unsupported Homebrew formula: {}", formula);
+    }
+    let brew = find_brew().ok_or_else(|| anyhow::anyhow!("Homebrew is not installed"))?;
+    let output = Command::new(brew)
+        .args(["install", formula])
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    if !output.status.success() {
+        bail!("brew install {} failed:\n{}\n{}", formula, stdout, stderr);
+    }
+    Ok(format!("{}\n{}", stdout, stderr))
+}
