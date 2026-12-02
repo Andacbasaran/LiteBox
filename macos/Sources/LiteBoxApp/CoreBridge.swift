@@ -92,6 +92,13 @@ final class CoreBridge: Sendable {
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
+            // Fallback: if any child tool leaked lines to stdout, parse the last JSON line
+            if let text = String(data: data, encoding: .utf8),
+               let lastJsonLine = text.split(separator: "\n").reversed().first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("{") }),
+               let lineData = lastJsonLine.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode(T.self, from: lineData) {
+                return decoded
+            }
             let raw = String(data: data, encoding: .utf8) ?? ""
             throw CoreBridgeError.decodingFailed("\(error.localizedDescription) — \(raw.prefix(200))")
         }

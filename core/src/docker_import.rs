@@ -419,21 +419,15 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(8000);
-                    let final_port = if raw_port < 1024 {
-                        let mapped = find_free_port(8081, &reserved_ports);
+                    if raw_port < 1024 {
                         notes.push(format!(
-                            "Port {} (root gerektirir) → {} olarak eşlendi",
-                            raw_port, mapped
+                            "Port {} korunur (başlatırken macOS yetki onayı isteyebilir)",
+                            raw_port
                         ));
-                        mapped
-                    } else if reserved_ports.contains(&raw_port) {
-                        find_free_port(raw_port + 1, &reserved_ports)
-                    } else {
-                        raw_port
-                    };
-                    reserved_ports.insert(final_port);
-                    php.port = final_port;
-                    host_port_selected = Some(final_port);
+                    }
+                    reserved_ports.insert(raw_port);
+                    php.port = raw_port;
+                    host_port_selected = Some(raw_port);
                 }
                 "mysql" => {
                     mysql.enabled = true;
@@ -544,14 +538,9 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(8080);
-                    let final_port = if raw_port < 1024 || reserved_ports.contains(&raw_port) {
-                        find_free_port(8080, &reserved_ports)
-                    } else {
-                        raw_port
-                    };
-                    reserved_ports.insert(final_port);
-                    phpmyadmin.port = final_port;
-                    host_port_selected = Some(final_port);
+                    reserved_ports.insert(raw_port);
+                    phpmyadmin.port = raw_port;
+                    host_port_selected = Some(raw_port);
                 }
                 _ => {}
             }
@@ -660,13 +649,22 @@ pub fn stop_docker_and_orbstack() -> Result<bool> {
                 .filter(|s| !s.is_empty())
                 .collect();
             if !ids.is_empty() {
-                let _ = Command::new(&docker).arg("stop").args(&ids).status();
+                let _ = Command::new(&docker)
+                    .arg("stop")
+                    .args(&ids)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
             }
         }
     }
 
     if let Some(orb) = find_orb_bin() {
-        let _ = Command::new(orb).arg("stop").status();
+        let _ = Command::new(orb)
+            .arg("stop")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     for app_name in ["OrbStack", "Docker"] {

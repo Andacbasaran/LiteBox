@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::net::TcpListener;
+use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProcessMetrics {
@@ -41,7 +42,8 @@ pub fn read_pid_file(path: &Path) -> Option<u32> {
 }
 
 pub fn is_port_busy(port: u16) -> bool {
-    TcpListener::bind(("127.0.0.1", port)).is_err()
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok()
 }
 
 pub fn get_process_metrics(pid: u32) -> ProcessMetrics {

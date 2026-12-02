@@ -13,6 +13,7 @@ struct DockerImportSheet: View {
     @State private var migrateDb = true
     @State private var stopVm = true
     @State private var startAfter = true
+    @State private var isMigrating = false
     @State private var migrationResult: DockerMigrationResult?
 
     var body: some View {
@@ -42,6 +43,20 @@ struct DockerImportSheet: View {
 
             if let res = migrationResult {
                 resultView(res)
+            } else if isMigrating {
+                VStack(spacing: 14) {
+                    ProgressView()
+                        .controlSize(.large)
+                    Text("Projeler aktarılıyor…")
+                        .font(.headline)
+                    Text("Veritabanları yedekleniyor, Docker / OrbStack kapatılıyor ve servisler LiteBox'ta başlatılıyor. Lütfen bekleyin.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if isScanning {
                 VStack(spacing: 12) {
                     ProgressView()
@@ -86,9 +101,10 @@ struct DockerImportSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                if migrationResult == nil {
+                if migrationResult == nil && !isMigrating {
                     Button {
                         Task {
+                            isMigrating = true
                             let res = await appState.migrateFromDocker(
                                 ids: Array(selectedIds),
                                 includeStopped: includeStopped,
@@ -96,6 +112,7 @@ struct DockerImportSheet: View {
                                 stopVm: stopVm,
                                 startAfter: startAfter
                             )
+                            isMigrating = false
                             if let res {
                                 migrationResult = res
                             }
@@ -108,6 +125,12 @@ struct DockerImportSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(selectedIds.isEmpty || appState.isBusy)
+                    .keyboardShortcut(.defaultAction)
+                } else if migrationResult != nil {
+                    Button("Aktarılan Projelere Git") {
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                 }
             }

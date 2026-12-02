@@ -166,19 +166,53 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     };
 
     let addr = format!("127.0.0.1:{}", project.php.port);
-    let mut cmd = Command::new(&php_bin);
-    cmd.arg("-c")
-        .arg(&ini_path)
-        .arg("-S")
-        .arg(&addr)
-        .arg("-t")
-        .arg(&docroot)
-        .current_dir(&root);
+    let pid = if project.php.port < 1024 {
+        // Privileged port (<1024) on macOS: request native administrator privilege via osascript
+        let sh_cmd = format!(
+            "cd '{}' && nohup '{}' -c '{}' -S '{}' -t '{}' >> '{}' 2>&1 </dev/null & echo $!",
+            root.display().to_string().replace('\'', "'\\''"),
+            php_bin.display().to_string().replace('\'', "'\\''"),
+            ini_path.display().to_string().replace('\'', "'\\''"),
+            addr,
+            docroot.display().to_string().replace('\'', "'\\''"),
+            lfile.display().to_string().replace('\'', "'\\''"),
+        );
+        let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let osa = Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                &format!("do shell script \"{}\" with administrator privileges", escaped),
+            ])
+            .output()
+            .context("Failed to request administrator privileges for privileged port")?;
+        if !osa.status.success() {
+            bail!(
+                "Port {} için yönetici izni alınamadı: {}",
+                project.php.port,
+                String::from_utf8_lossy(&osa.stderr)
+            );
+        }
+        String::from_utf8_lossy(&osa.stdout)
+            .trim()
+            .lines()
+            .last()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .ok_or_else(|| anyhow::anyhow!("Port {} başlatıldı ancak PID okunamadı", project.php.port))?
+    } else {
+        let mut cmd = Command::new(&php_bin);
+        cmd.arg("-c")
+            .arg(&ini_path)
+            .arg("-S")
+            .arg(&addr)
+            .arg("-t")
+            .arg(&docroot)
+            .current_dir(&root);
+        spawn_detached(cmd, &lfile)?
+    };
 
-    let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
     touch_started_at(&dirs.pids_dir);
-    verify_started(pid, &lfile, 250, "PHP")?;
+    verify_started(pid, &lfile, 350, "PHP")?;
     Ok(pid)
 }
 
@@ -598,8 +632,14 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     };
 
     if is_pid_alive(pid) {
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGTERM);
+        let res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+        if res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+            let _ = Command::new("/usr/bin/osascript")
+                .args([
+                    "-e",
+                    &format!("do shell script \"kill -TERM {} 2>/dev/null || true\" with administrator privileges", pid),
+                ])
+                .status();
         }
         for _ in 0..40 {
             if !is_pid_alive(pid) {
