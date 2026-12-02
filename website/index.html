@@ -624,10 +624,13 @@
         PHP, MySQL, PostgreSQL, Redis ve Mailpit'i Mac'inizde Docker Desktop veya OrbStack olmadan çalıştırın. Rust çekirdeği, Native SwiftUI arayüzü.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
-        <a class="btn btn-secondary" href="https://github.com/Andacbasaran/LiteBox/releases/latest" target="_blank" rel="noopener" data-i18n="cta_rel">Sürümler &amp; .zip</a>
+        <button class="btn btn-primary" id="copyBrewBtn" type="button">
+          <code style="font-family:var(--mono); font-size:0.84rem;">brew install --cask --no-quarantine andacbasaran/tap/litebox</code>
+          <span id="copyBrewLabel" style="opacity:0.85; font-size:0.78rem;" data-i18n="copy">Kopyala</span>
+        </button>
+        <a class="btn btn-secondary" href="/download/dmg" data-i18n="cta_dmg">.dmg İndir</a>
       </div>
-      <div class="hero-meta" data-i18n="hero_meta">Apple Silicon · Sadece 926 KB · MIT Açık Kaynak</div>
+      <div class="hero-meta" data-i18n="hero_meta">Apple Silicon · Hem LiteBox.app hem litebox CLI · MIT Açık Kaynak</div>
 
       <div class="mac-window" aria-label="LiteBox macOS preview">
         <div class="mac-titlebar">
@@ -822,21 +825,19 @@
         <div>
           <h2 style="font-size:1.7rem; letter-spacing:-0.025em; margin-bottom:10px;" data-i18n="inst_h">Saniyeler içinde başla.</h2>
           <p style="color:var(--muted); margin-bottom:20px;" data-i18n="inst_p">
-            macOS 14+ (.dmg) paketini indirip Uygulamalar klasörüne sürükleyin ya da kaynaktan tek komutla derleyin.
+            Homebrew ile tek komutta hem LiteBox.app hem de terminaldeki litebox CLI'ını Gatekeeper uyarısı olmadan kurun.
           </p>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
-            <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
+            <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_dmg">.dmg İndir</a>
             <a class="btn btn-secondary" href="/download/checksums">SHA256</a>
           </div>
         </div>
         <div>
-          <pre><code># Gatekeeper (açık kaynak imzasız derleme)
-xattr -cr /Applications/LiteBox.app
-open /Applications/LiteBox.app
+          <pre><code># Önerilen: Homebrew ile tek komut (App + CLI)
+brew install --cask --no-quarantine andacbasaran/tap/litebox
 
-# veya kaynaktan derle:
-git clone https://github.com/Andacbasaran/LiteBox.git
-cd LiteBox &amp;&amp; ./scripts/build-app.sh</code></pre>
+# Güncellemek için:
+brew upgrade --cask litebox</code></pre>
         </div>
       </div>
     </section>
@@ -902,6 +903,16 @@ cd LiteBox &amp;&amp; ./scripts/build-app.sh</code></pre>
         if (k === "hero_title") el.innerHTML = t[k];
         else el.textContent = t[k];
       });
+    });
+
+    const copyBrewBtn = document.getElementById("copyBrewBtn");
+    const copyBrewLabel = document.getElementById("copyBrewLabel");
+    copyBrewBtn?.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText("brew install --cask --no-quarantine andacbasaran/tap/litebox");
+        copyBrewLabel.textContent = lang === "tr" ? "Kopyalandı!" : "Copied!";
+        setTimeout(() => { copyBrewLabel.textContent = lang === "tr" ? "Kopyala" : "Copy"; }, 1800);
+      } catch {}
     });
   </script>
 </body>

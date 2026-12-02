@@ -34,7 +34,15 @@ On macOS, Docker Desktop runs a persistent Linux virtual machine that routinely 
 
 ## Quick Start
 
-### Requirements
+### Install via Homebrew (Recommended)
+
+```bash
+brew install --cask --no-quarantine andacbasaran/tap/litebox
+```
+
+This installs both **`LiteBox.app`** (in `/Applications`) and the **`litebox`** CLI in your `PATH`, with no macOS Gatekeeper warning.
+
+### Requirements (Build from Source)
 - macOS 14+ (Apple Silicon or Intel)
 - [Homebrew](https://brew.sh) (`php`, `mysql`, `redis` — LiteBox can install missing ones for you)
 - Rust (`cargo`) & Xcode Command Line Tools (`swift`) to build from source
