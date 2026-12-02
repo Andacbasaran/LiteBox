@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Package macOS DMG and ZIP
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          chmod +x scripts/build-app.sh scripts/package-release.sh
+          ./scripts/package-release.sh "$VERSION"
+
+      - name: Upload Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/LiteBox-*.dmg
+            dist/LiteBox-*.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

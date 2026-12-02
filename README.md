@@ -2,7 +2,7 @@
 
 **Zero-VM, ultra-low-RAM native macOS alternative to Docker Desktop for PHP, MySQL, and Redis.**
 
-[Türkçe Dokümantasyon](README.tr.md) · [Live Website](https://andacbasaran.github.io/LiteBox/) · [Changelog](CHANGELOG.md)
+[Türkçe Dokümantasyon](README.tr.md) · [Live Website](https://litebox.andacbasaran.com/) · [Download macOS (.dmg)](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Changelog](CHANGELOG.md)
 
 ---
 

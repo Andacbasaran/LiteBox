@@ -2,7 +2,7 @@
 
 **macOS için VM'siz, ultra düşük RAM tüketimli, Native (SwiftUI + Rust) Docker alternatifi.**
 
-[English Documentation](README.md) · [Tanıtım Sitesi](https://andacbasaran.github.io/LiteBox/) · [Değişiklik Günlüğü](CHANGELOG.md)
+[English Documentation](README.md) · [Tanıtım Sitesi](https://litebox.andacbasaran.com/) · [macOS İndir (.dmg)](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Değişiklik Günlüğü](CHANGELOG.md)
 
 ---
 

@@ -7,7 +7,9 @@
   <title>LiteBox — VM'siz, Ultra Düşük RAM'li Native macOS Docker Alternatifi</title>
   <meta name="description" content="Rust motoru ve Native SwiftUI arayüzüyle macOS'ta PHP, MySQL ve Redis'i Linux VM olmadan, proje bazlı SSD izolasyonu ve 0 MB boşta RAM ile çalıştırın." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="canonical" href="https://litebox.andacbasaran.com/" />
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://litebox.andacbasaran.com/" />
   <meta property="og:title" content="LiteBox — Zero-VM, Ultra-Low-RAM Docker Alternative for macOS" />
   <meta property="og:description" content="Run PHP, MySQL, and Redis natively on macOS with Rust + SwiftUI. 0 MB idle RAM, SSD-isolated per-project data, and <1s startup." />
   <style>
@@ -436,10 +438,15 @@
         </p>
 
         <div class="cta-row">
-          <a class="btn btn-primary" href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener" data-i18n="cta_github">
-            GitHub'da İncele &amp; İndir
+          <a class="btn btn-primary" href="https://github.com/Andacbasaran/LiteBox/releases/download/v0.1.0/LiteBox-v0.1.0-macOS-arm64.dmg" data-i18n="cta_download">
+            macOS İndir (.dmg — Apple Silicon)
           </a>
-          <a class="btn" href="#install" data-i18n="cta_install">Hızlı Kurulum</a>
+          <a class="btn" href="https://github.com/Andacbasaran/LiteBox/releases/latest" target="_blank" rel="noopener" data-i18n="cta_releases">
+            Tüm Sürümler &amp; .zip
+          </a>
+          <a class="btn" href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener" data-i18n="cta_github">
+            GitHub
+          </a>
         </div>
 
         <button class="cmd-pill" id="copyInstall" type="button" title="Kopyala">
@@ -606,8 +613,9 @@ open dist/LiteBox.app</code></pre>
         hero_pill: "macOS 14+ · Rust Core + Native SwiftUI · MIT Açık Kaynak",
         hero_title: 'Docker\'ın RAM yükü olmadan<br /><span class="grad">0 MB Boşta RAM</span> ile PHP, MySQL &amp; Redis',
         hero_lead: "macOS'ta arka planda 4 GB RAM yiyen Linux sanal makinesine elveda deyin. LiteBox, Rust motoru ve Native SwiftUI menü çubuğu uygulamasıyla her proje için SSD'de izole geliştirme ortamı sunar.",
-        cta_github: "GitHub'da İncele & İndir",
-        cta_install: "Hızlı Kurulum",
+        cta_download: "macOS İndir (.dmg — Apple Silicon)",
+        cta_releases: "Tüm Sürümler & .zip",
+        cta_github: "GitHub",
         copy: "Kopyala",
         copied: "Kopyalandı!",
         stat_idle: "Kapalıyken RAM tüketimi",
@@ -647,8 +655,9 @@ open dist/LiteBox.app</code></pre>
         hero_pill: "macOS 14+ · Rust Core + Native SwiftUI · MIT Open Source",
         hero_title: 'Run PHP, MySQL &amp; Redis with<br /><span class="grad">0 MB Idle RAM</span> — No Docker VM',
         hero_lead: "Say goodbye to the 4 GB Linux VM running in the background on macOS. LiteBox pairs a tiny Rust engine with a Native SwiftUI Menu Bar app for per-project SSD-isolated stacks.",
-        cta_github: "View on GitHub",
-        cta_install: "Quick Start",
+        cta_download: "Download for macOS (.dmg — Apple Silicon)",
+        cta_releases: "All Releases & .zip",
+        cta_github: "GitHub",
         copy: "Copy",
         copied: "Copied!",
         stat_idle: "Idle RAM when stopped",
