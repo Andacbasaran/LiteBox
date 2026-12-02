@@ -1,6 +1,7 @@
 use crate::config::{
     add_or_update_project, ensure_project_dirs, find_free_port, litebox_home, slugify,
-    MailpitConfig, MysqlConfig, PhpConfig, PostgresConfig, ProjectConfig, RedisConfig,
+    MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig,
+    RedisConfig,
 };
 use crate::detect::{find_mysql_client, find_postgres_bin_dir};
 use crate::metrics::detect_host_vm_usage;
@@ -183,7 +184,10 @@ fn classify_container(image: &str, name: &str, exposed: &HashSet<u16>, mounts: &
     let img = image.to_ascii_lowercase();
     let nm = name.to_ascii_lowercase();
 
-    if img.contains("phpmyadmin") || nm.contains("phpmyadmin") || img.contains("adminer") {
+    if img.contains("phpmyadmin") || nm.contains("phpmyadmin") {
+        return "phpmyadmin";
+    }
+    if img.contains("adminer") {
         return "other";
     }
     if img.contains("mysql") || img.contains("mariadb") || exposed.contains(&3306) {
@@ -340,6 +344,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
         let mut postgres = PostgresConfig::default();
         let mut redis = RedisConfig::default();
         let mut mailpit = MailpitConfig::default();
+        let mut phpmyadmin = PhpMyAdminConfig::default();
 
         let mut detected_path: Option<PathBuf> = None;
         let mut refs: Vec<DockerContainerRef> = Vec::new();
@@ -531,6 +536,23 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                     mailpit.smtp_port = smtp;
                     host_port_selected = Some(ui);
                 }
+                "phpmyadmin" => {
+                    phpmyadmin.enabled = true;
+                    let raw_port = ports
+                        .iter()
+                        .find(|&&(cp, _)| cp == 80 || cp == 8080)
+                        .or_else(|| ports.first())
+                        .map(|&(_, hp)| hp)
+                        .unwrap_or(8080);
+                    let final_port = if raw_port < 1024 || reserved_ports.contains(&raw_port) {
+                        find_free_port(8080, &reserved_ports)
+                    } else {
+                        raw_port
+                    };
+                    reserved_ports.insert(final_port);
+                    phpmyadmin.port = final_port;
+                    host_port_selected = Some(final_port);
+                }
                 _ => {}
             }
 
@@ -560,6 +582,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             postgres,
             redis,
             mailpit,
+            phpmyadmin,
         };
 
         candidates.push(DockerMigrationCandidate {

@@ -133,6 +133,21 @@ impl Default for MailpitConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhpMyAdminConfig {
+    pub enabled: bool,
+    pub port: u16,
+}
+
+impl Default for PhpMyAdminConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 8080,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectConfig {
     pub id: String,
     pub name: String,
@@ -149,6 +164,8 @@ pub struct ProjectConfig {
     pub redis: RedisConfig,
     #[serde(default)]
     pub mailpit: MailpitConfig,
+    #[serde(default)]
+    pub phpmyadmin: PhpMyAdminConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -182,6 +199,7 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
     let redis_dir = base.join("redis");
     let php_dir = base.join("php");
     let mailpit_dir = base.join("mailpit");
+    let phpmyadmin_dir = base.join("phpmyadmin");
     let logs_dir = base.join("logs");
     let pids_dir = base.join("pids");
 
@@ -193,6 +211,7 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
         &redis_dir,
         &php_dir,
         &mailpit_dir,
+        &phpmyadmin_dir,
         &logs_dir,
         &pids_dir,
     ] {
@@ -208,6 +227,7 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
         redis_dir,
         php_dir,
         mailpit_dir,
+        phpmyadmin_dir,
         logs_dir,
         pids_dir,
     })
@@ -223,6 +243,7 @@ pub struct ProjectDirs {
     pub redis_dir: PathBuf,
     pub php_dir: PathBuf,
     pub mailpit_dir: PathBuf,
+    pub phpmyadmin_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub pids_dir: PathBuf,
 }
@@ -343,6 +364,9 @@ pub fn collect_registered_ports(reg: &Registry, exclude_id: Option<&str>) -> Has
         if p.mailpit.enabled {
             ports.insert(p.mailpit.smtp_port);
             ports.insert(p.mailpit.ui_port);
+        }
+        if p.phpmyadmin.enabled {
+            ports.insert(p.phpmyadmin.port);
         }
     }
     ports

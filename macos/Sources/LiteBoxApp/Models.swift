@@ -35,6 +35,11 @@ struct MailpitConfig: Codable, Sendable, Hashable {
     var ui_port: Int
 }
 
+struct PhpMyAdminConfig: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var port: Int
+}
+
 struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -45,6 +50,7 @@ struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var postgres: PostgresConfig
     var redis: RedisConfig
     var mailpit: MailpitConfig
+    var phpmyadmin: PhpMyAdminConfig
 }
 
 struct ProcessMetrics: Codable, Sendable, Hashable {
@@ -119,6 +125,7 @@ struct RuntimeReport: Codable, Sendable {
     var postgres: BinaryInfo
     var redis: BinaryInfo
     var mailpit: BinaryInfo
+    var phpmyadmin: BinaryInfo
 }
 
 struct LogsResponse: Codable, Sendable {

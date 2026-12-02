@@ -317,6 +317,13 @@ struct ProjectDetailView: View {
                         }
                     }
                 }
+                if project.config.phpmyadmin.enabled {
+                    Button("phpMyAdmin'i Aç", systemImage: "tablecells") {
+                        if let url = URL(string: "http://127.0.0.1:\(project.config.phpmyadmin.port)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                }
                 Divider()
                 Button("Finder'da Göster", systemImage: "folder") {
                     NSWorkspace.shared.open(URL(fileURLWithPath: project.config.path))
@@ -391,8 +398,9 @@ struct ServiceRow: View {
                 StatusPill(text: "Durdu", color: .secondary)
             }
 
+            let isWeb = svc.name == "php" || svc.name == "mailpit" || svc.name == "phpmyadmin"
             Button {
-                if (svc.name == "php" || svc.name == "mailpit"), let url = URL(string: svc.endpoint) {
+                if isWeb, let url = URL(string: svc.endpoint) {
                     NSWorkspace.shared.open(url)
                 } else {
                     NSPasteboard.general.clearContents()
@@ -400,11 +408,11 @@ struct ServiceRow: View {
                     appState.showToast("\(style.title) adresi kopyalandı")
                 }
             } label: {
-                Image(systemName: (svc.name == "php" || svc.name == "mailpit") ? "arrow.up.forward.app" : "doc.on.doc")
+                Image(systemName: isWeb ? "arrow.up.forward.app" : "doc.on.doc")
             }
             .buttonStyle(.borderless)
-            .help((svc.name == "php" || svc.name == "mailpit") ? "Tarayıcıda aç" : "Bağlantı adresini kopyala")
-            .disabled((svc.name == "php" || svc.name == "mailpit") && !running)
+            .help(isWeb ? "Tarayıcıda aç" : "Bağlantı adresini kopyala")
+            .disabled(isWeb && !running)
 
             Toggle("", isOn: Binding(
                 get: { running },

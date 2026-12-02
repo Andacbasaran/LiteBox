@@ -1,4 +1,6 @@
-use crate::config::{ensure_project_dirs, generate_env_snippet, load_registry, ProjectConfig};
+use crate::config::{
+    ensure_project_dirs, generate_env_snippet, litebox_home, load_registry, ProjectConfig,
+};
 use crate::detect::{
     detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
     find_postgres_bin_dir, resolve_php_binary,
@@ -490,6 +492,104 @@ pub fn start_mailpit(project: &ProjectConfig) -> Result<u32> {
     Ok(pid)
 }
 
+fn ensure_phpmyadmin_installed() -> Result<PathBuf> {
+    let tools_dir = litebox_home()?.join("tools");
+    let pma_dir = tools_dir.join("phpmyadmin");
+    if !pma_dir.join("index.php").exists() {
+        fs::create_dir_all(&pma_dir)?;
+        let tar_path = tools_dir.join("phpmyadmin.tar.gz");
+        let url = "https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-english.tar.gz";
+        let dl = Command::new("/usr/bin/curl")
+            .args(["-fsSL", url, "-o"])
+            .arg(&tar_path)
+            .output()
+            .context("Failed to download phpMyAdmin")?;
+        if !dl.status.success() {
+            bail!(
+                "phpMyAdmin indirilemedi: {}",
+                String::from_utf8_lossy(&dl.stderr)
+            );
+        }
+        let untar = Command::new("/usr/bin/tar")
+            .args(["-xzf"])
+            .arg(&tar_path)
+            .arg("--strip-components=1")
+            .arg("-C")
+            .arg(&pma_dir)
+            .output()
+            .context("Failed to extract phpMyAdmin")?;
+        let _ = fs::remove_file(&tar_path);
+        if !untar.status.success() {
+            bail!(
+                "phpMyAdmin arşivi açılamadı: {}",
+                String::from_utf8_lossy(&untar.stderr)
+            );
+        }
+    }
+
+    // Dynamic env-aware config.inc.php so each project connects to its own MySQL port
+    let cfg_php = r#"<?php
+$cfg['blowfish_secret'] = 'litebox0123456789abcdef0123456789';
+$i = 1;
+$cfg['Servers'][$i]['auth_type'] = 'config';
+$cfg['Servers'][$i]['host'] = getenv('LITEBOX_PMA_HOST') ?: '127.0.0.1';
+$cfg['Servers'][$i]['port'] = getenv('LITEBOX_PMA_PORT') ?: '3306';
+$cfg['Servers'][$i]['user'] = 'root';
+$cfg['Servers'][$i]['password'] = '';
+$cfg['Servers'][$i]['AllowNoPassword'] = true;
+$cfg['AllowArbitraryServer'] = true;
+$cfg['TempDir'] = getenv('LITEBOX_PMA_TMP') ?: sys_get_temp_dir();
+"#;
+    fs::write(pma_dir.join("config.inc.php"), cfg_php)?;
+    Ok(pma_dir)
+}
+
+pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let pfile = pid_file(&dirs.pids_dir, "phpmyadmin");
+    if let Some(pid) = read_pid_file(&pfile) {
+        if is_pid_alive(pid) {
+            return Ok(pid);
+        }
+    }
+
+    if is_port_busy(project.phpmyadmin.port) {
+        bail!(
+            "Port {} is already in use. Change phpMyAdmin port in project settings.",
+            project.phpmyadmin.port
+        );
+    }
+
+    let php_bin = resolve_php_binary("auto")
+        .ok_or_else(|| anyhow::anyhow!("PHP bulunamadı. phpMyAdmin için PHP gereklidir (brew install php)."))?;
+    let pma_dir = ensure_phpmyadmin_installed()?;
+    let tmp_dir = dirs.phpmyadmin_dir.join("tmp");
+    fs::create_dir_all(&tmp_dir)?;
+
+    let lfile = log_file(&dirs.logs_dir, "phpmyadmin");
+    let addr = format!("127.0.0.1:{}", project.phpmyadmin.port);
+    let mysql_port = if project.mysql.enabled {
+        project.mysql.port
+    } else {
+        3306
+    };
+
+    let mut cmd = Command::new(&php_bin);
+    cmd.arg("-S")
+        .arg(&addr)
+        .arg("-t")
+        .arg(&pma_dir)
+        .env("LITEBOX_PMA_HOST", "127.0.0.1")
+        .env("LITEBOX_PMA_PORT", mysql_port.to_string())
+        .env("LITEBOX_PMA_TMP", &tmp_dir);
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 250, "phpMyAdmin")?;
+    Ok(pid)
+}
+
 pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     let dirs = ensure_project_dirs(project_id)?;
     let pfile = pid_file(&dirs.pids_dir, service);
@@ -526,8 +626,9 @@ pub fn start_service(project: &ProjectConfig, service: &str) -> Result<u32> {
         "postgres" => start_postgres(project),
         "redis" => start_redis(project),
         "mailpit" => start_mailpit(project),
+        "phpmyadmin" => start_phpmyadmin(project),
         other => bail!(
-            "Unknown service '{}'. Expected php, mysql, postgres, redis, or mailpit.",
+            "Unknown service '{}'. Expected php, mysql, postgres, redis, mailpit, or phpmyadmin.",
             other
         ),
     }
@@ -549,11 +650,14 @@ pub fn start_project(project: &ProjectConfig) -> Result<ProjectStatus> {
     if project.php.enabled {
         start_php(project)?;
     }
+    if project.phpmyadmin.enabled {
+        start_phpmyadmin(project)?;
+    }
     project_status(project)
 }
 
 pub fn stop_project(project: &ProjectConfig) -> Result<ProjectStatus> {
-    for svc in ["php", "mailpit", "redis", "postgres", "mysql"] {
+    for svc in ["phpmyadmin", "php", "mailpit", "redis", "postgres", "mysql"] {
         let _ = stop_service(&project.id, svc);
     }
     if let Ok(dirs) = ensure_project_dirs(&project.id) {
@@ -613,6 +717,9 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
     let mailpit_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mailpit"))
         .map(get_process_metrics)
         .unwrap_or_default();
+    let pma_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "phpmyadmin"))
+        .map(get_process_metrics)
+        .unwrap_or_default();
 
     let services = vec![
         ServiceStatus {
@@ -668,6 +775,17 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
                 && (is_port_busy(project.mailpit.ui_port) || is_port_busy(project.mailpit.smtp_port)),
             metrics: mailpit_metrics,
         },
+        ServiceStatus {
+            name: "phpmyadmin".to_string(),
+            enabled: project.phpmyadmin.enabled,
+            port: project.phpmyadmin.port,
+            memory_limit: "Web UI".to_string(),
+            endpoint: format!("http://127.0.0.1:{}", project.phpmyadmin.port),
+            port_conflict: project.phpmyadmin.enabled
+                && !pma_metrics.running
+                && is_port_busy(project.phpmyadmin.port),
+            metrics: pma_metrics,
+        },
     ];
 
     let total_ram_mb: f64 =
@@ -711,7 +829,7 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
         let mut combined = String::new();
-        for svc in ["php", "mysql", "postgres", "redis", "mailpit"] {
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"] {
             let text = tail_file(&log_file(&dirs.logs_dir, svc), lines / 4 + 10);
             if !text.is_empty() {
                 combined.push_str(&format!("=== {} ===\n{}\n\n", svc.to_uppercase(), text));
@@ -725,7 +843,7 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
 pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
-        for svc in ["php", "mysql", "postgres", "redis", "mailpit"] {
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"] {
             let _ = fs::write(log_file(&dirs.logs_dir, svc), "");
         }
     } else {

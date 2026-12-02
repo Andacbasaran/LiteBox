@@ -9,7 +9,8 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use config::{
     add_or_update_project, find_project, generate_env_snippet, load_registry, remove_project,
-    slugify, MailpitConfig, MysqlConfig, PhpConfig, PostgresConfig, ProjectConfig, RedisConfig,
+    slugify, MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig,
+    ProjectConfig, RedisConfig,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -118,6 +119,10 @@ enum Commands {
         mailpit_smtp_port: u16,
         #[arg(long, default_value_t = 8025)]
         mailpit_ui_port: u16,
+        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+        phpmyadmin: bool,
+        #[arg(long, default_value_t = 8080)]
+        phpmyadmin_port: u16,
         #[arg(long, default_value_t = 0)]
         auto_sleep: u32,
     },
@@ -208,7 +213,7 @@ fn run(cli: Cli) -> Result<()> {
                         if php.installed { &php.path } else { "missing" }
                     );
                 }
-                for item in [&report.mysql, &report.postgres, &report.redis, &report.mailpit] {
+                for item in [&report.mysql, &report.postgres, &report.redis, &report.mailpit, &report.phpmyadmin] {
                     println!(
                         "  {:<10} : {} ({})",
                         item.name,
@@ -348,6 +353,8 @@ fn run(cli: Cli) -> Result<()> {
             mailpit,
             mailpit_smtp_port,
             mailpit_ui_port,
+            phpmyadmin,
+            phpmyadmin_port,
             auto_sleep,
         } => {
             let project_id = if id.trim().is_empty() {
@@ -389,6 +396,10 @@ fn run(cli: Cli) -> Result<()> {
                     enabled: mailpit,
                     smtp_port: mailpit_smtp_port,
                     ui_port: mailpit_ui_port,
+                },
+                phpmyadmin: PhpMyAdminConfig {
+                    enabled: phpmyadmin,
+                    port: phpmyadmin_port,
                 },
             };
             let saved = add_or_update_project(cfg)?;

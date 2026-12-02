@@ -64,9 +64,10 @@ struct RuntimesView: View {
                     row(info: report.postgres, style: .of("postgres"))
                 }
 
-                Section("Önbellek ve E‑posta") {
+                Section("Önbellek, E‑posta ve Araçlar") {
                     row(info: report.redis, style: .of("redis"))
                     row(info: report.mailpit, style: .of("mailpit"))
+                    row(info: report.phpmyadmin, style: .of("phpmyadmin"))
                 }
             } else {
                 Section {

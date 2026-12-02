@@ -21,6 +21,7 @@ pub struct RuntimeReport {
     pub postgres: BinaryInfo,
     pub redis: BinaryInfo,
     pub mailpit: BinaryInfo,
+    pub phpmyadmin: BinaryInfo,
 }
 
 pub fn homebrew_prefix() -> PathBuf {
@@ -302,6 +303,39 @@ pub fn detect_mailpit() -> BinaryInfo {
     }
 }
 
+pub fn detect_phpmyadmin() -> BinaryInfo {
+    if let Some(home) = dirs::home_dir() {
+        let local = home.join(".litebox/tools/phpmyadmin");
+        if local.join("index.php").exists() {
+            return BinaryInfo {
+                name: "phpMyAdmin".to_string(),
+                version: "LiteBox Built-in (5.2.2)".to_string(),
+                path: local.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "phpmyadmin".to_string(),
+            };
+        }
+    }
+    let prefix = homebrew_prefix();
+    let brew_dir = prefix.join("share/phpmyadmin");
+    if brew_dir.join("index.php").exists() {
+        return BinaryInfo {
+            name: "phpMyAdmin".to_string(),
+            version: "Homebrew phpMyAdmin".to_string(),
+            path: brew_dir.to_string_lossy().to_string(),
+            installed: true,
+            brew_formula: "phpmyadmin".to_string(),
+        };
+    }
+    BinaryInfo {
+        name: "phpMyAdmin".to_string(),
+        version: "İlk başlatmada otomatik indirilir".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "phpmyadmin".to_string(),
+    }
+}
+
 pub fn detect_all() -> RuntimeReport {
     let brew = find_brew();
     RuntimeReport {
@@ -312,6 +346,7 @@ pub fn detect_all() -> RuntimeReport {
         postgres: detect_postgres(),
         redis: detect_redis(),
         mailpit: detect_mailpit(),
+        phpmyadmin: detect_phpmyadmin(),
     }
 }
 
@@ -329,6 +364,7 @@ pub fn install_formula(formula: &str) -> Result<String> {
         "postgresql",
         "redis",
         "mailpit",
+        "phpmyadmin",
     ];
     if !allowed.contains(&formula) {
         bail!("Unsupported Homebrew formula: {}", formula);

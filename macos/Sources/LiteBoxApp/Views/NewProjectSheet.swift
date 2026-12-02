@@ -36,6 +36,9 @@ struct NewProjectSheet: View {
     @State private var mailpitSmtpPort = "1025"
     @State private var mailpitUiPort = "8025"
 
+    @State private var phpmyadminEnabled = false
+    @State private var phpmyadminPort = "8080"
+
     private var availablePhpVersions: [String] {
         var opts = ["auto"]
         if let report = appState.runtimeReport {
@@ -155,6 +158,13 @@ struct NewProjectSheet: View {
                         TextField("Web UI Port", text: $mailpitUiPort)
                     }
                 }
+
+                Section("phpMyAdmin (Web Veritabanı Yönetimi)") {
+                    Toggle("phpMyAdmin Aktif", isOn: $phpmyadminEnabled)
+                    if phpmyadminEnabled {
+                        TextField("Web UI Port", text: $phpmyadminPort)
+                    }
+                }
             }
             .formStyle(.grouped)
 
@@ -193,7 +203,9 @@ struct NewProjectSheet: View {
                             redisMaxmemory: redisMaxmemory,
                             mailpitEnabled: mailpitEnabled,
                             mailpitSmtpPort: Int(mailpitSmtpPort) ?? 1025,
-                            mailpitUiPort: Int(mailpitUiPort) ?? 8025
+                            mailpitUiPort: Int(mailpitUiPort) ?? 8025,
+                            phpmyadminEnabled: phpmyadminEnabled,
+                            phpmyadminPort: Int(phpmyadminPort) ?? 8080
                         )
                         dismiss()
                     }
@@ -230,6 +242,8 @@ struct NewProjectSheet: View {
                 mailpitEnabled = e.mailpit.enabled
                 mailpitSmtpPort = String(e.mailpit.smtp_port)
                 mailpitUiPort = String(e.mailpit.ui_port)
+                phpmyadminEnabled = e.phpmyadmin.enabled
+                phpmyadminPort = String(e.phpmyadmin.port)
             }
         }
     }

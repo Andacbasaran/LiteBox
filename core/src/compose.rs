@@ -1,6 +1,6 @@
 use crate::config::{
     collect_registered_ports, find_free_port, load_registry, slugify, MailpitConfig, MysqlConfig,
-    PhpConfig, PostgresConfig, ProjectConfig, RedisConfig,
+    PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig,
 };
 use anyhow::{bail, Context, Result};
 use serde_yaml::Value;
@@ -152,6 +152,7 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
     let mut postgres = PostgresConfig::default();
     let mut redis = RedisConfig::default();
     let mut mailpit = MailpitConfig::default();
+    let mut phpmyadmin = PhpMyAdminConfig::default();
 
     for (svc_key, svc_val) in services {
         let key = svc_key.as_str().unwrap_or("").to_ascii_lowercase();
@@ -201,6 +202,11 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
             reserved.insert(mailpit.smtp_port);
             mailpit.ui_port = find_free_port(ui_pref, &reserved);
             reserved.insert(mailpit.ui_port);
+        } else if image.contains("phpmyadmin") || key.contains("phpmyadmin") || key == "pma" {
+            phpmyadmin.enabled = true;
+            let preferred = ports.first().copied().unwrap_or(8080);
+            phpmyadmin.port = find_free_port(preferred, &reserved);
+            reserved.insert(phpmyadmin.port);
         } else if image.contains("php")
             || image.contains("laravel")
             || image.contains("nginx")
@@ -246,5 +252,6 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
         postgres,
         redis,
         mailpit,
+        phpmyadmin,
     })
 }

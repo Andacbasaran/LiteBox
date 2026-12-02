@@ -20,6 +20,8 @@ struct ServiceStyle {
             return ServiceStyle(title: "Redis", symbol: "bolt.fill", tint: .red)
         case "mailpit":
             return ServiceStyle(title: "Mailpit", symbol: "envelope.fill", tint: .pink)
+        case "phpmyadmin":
+            return ServiceStyle(title: "phpMyAdmin", symbol: "tablecells.fill", tint: .orange)
         default:
             return ServiceStyle(title: name.capitalized, symbol: "gearshape.fill", tint: .gray)
         }

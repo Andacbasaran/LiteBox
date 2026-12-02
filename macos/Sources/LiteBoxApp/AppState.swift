@@ -235,7 +235,9 @@ final class AppState: ObservableObject {
         redisMaxmemory: String,
         mailpitEnabled: Bool,
         mailpitSmtpPort: Int,
-        mailpitUiPort: Int
+        mailpitUiPort: Int,
+        phpmyadminEnabled: Bool,
+        phpmyadminPort: Int
     ) async {
         await performAction("Proje kaydediliyor...") {
             var args = [
@@ -261,7 +263,9 @@ final class AppState: ObservableObject {
                 "--redis-maxmemory", redisMaxmemory,
                 "--mailpit", mailpitEnabled ? "true" : "false",
                 "--mailpit-smtp-port", String(mailpitSmtpPort),
-                "--mailpit-ui-port", String(mailpitUiPort)
+                "--mailpit-ui-port", String(mailpitUiPort),
+                "--phpmyadmin", phpmyadminEnabled ? "true" : "false",
+                "--phpmyadmin-port", String(phpmyadminPort)
             ]
             if !id.isEmpty {
                 args.append(contentsOf: ["--id", id])
