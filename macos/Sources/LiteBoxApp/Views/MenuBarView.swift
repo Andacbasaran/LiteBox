@@ -6,82 +6,125 @@ struct MenuBarView: View {
     @Environment(\.openWindow) var openWindow
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("LiteBox", systemImage: "shippingbox.fill")
-                    .font(.headline)
+        let status = appState.globalStatus
+
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack(spacing: 10) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("LiteBox")
+                        .font(.headline)
+                    Text(status.running_projects > 0
+                         ? "\(status.running_projects) proje çalışıyor"
+                         : "Tüm projeler uykuda")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
-                Text(String(format: "%.1f MB RAM", appState.globalStatus.total_ram_mb))
-                    .font(.caption.monospaced().bold())
-                    .foregroundStyle(appState.globalStatus.total_ram_mb > 0 ? .green : .secondary)
-            }
-
-            Divider()
-
-            if appState.globalStatus.projects.isEmpty {
-                Text("Henüz proje eklenmedi.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 6)
-            } else {
-                ForEach(appState.globalStatus.projects) { project in
-                    HStack {
-                        Circle()
-                            .fill(project.running_services > 0 ? Color.green : Color.gray.opacity(0.4))
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(project.config.name)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
-                            Text(project.running_services > 0
-                                 ? String(format: "%.1f MB • %d servis", project.total_ram_mb, project.running_services)
-                                 : "Durduruldu")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(project.running_services > 0 ? "Durdur" : "Başlat") {
-                            Task {
-                                if project.running_services > 0 {
-                                    await appState.stopProject(project.id)
-                                } else {
-                                    await appState.startProject(project.id)
-                                }
-                            }
-                        }
-                        .controlSize(.small)
-                        .buttonStyle(.bordered)
-                        .disabled(appState.isBusy)
-                    }
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(formatMB(status.total_ram_mb))
+                        .font(.system(.title3, design: .rounded).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(status.total_ram_mb > 0 ? Color.green : Color.secondary)
+                    Text("Bellek")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
+            .padding(12)
+
+            if status.host_vm.running {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("\(status.host_vm.runtime_name) \(formatMB(status.host_vm.rss_mb)) kullanıyor")
+                        .font(.caption)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+            }
 
             Divider()
 
-            HStack {
+            // Projects
+            if status.projects.isEmpty {
+                Text("Henüz proje eklenmedi.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(status.projects) { project in
+                        let running = project.running_services > 0
+                        HStack(spacing: 10) {
+                            ProjectAvatar(name: project.config.name, size: 26, active: running)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(project.config.name)
+                                    .font(.callout.weight(.medium))
+                                    .lineLimit(1)
+                                Text(running ? "\(formatMB(project.total_ram_mb)) · \(project.running_services) servis" : "Uykuda")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Toggle("", isOn: Binding(
+                                get: { running },
+                                set: { on in
+                                    Task {
+                                        if on {
+                                            await appState.startProject(project.id)
+                                        } else {
+                                            await appState.stopProject(project.id)
+                                        }
+                                    }
+                                }
+                            ))
+                            .toggleStyle(.switch)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            .disabled(appState.isBusy)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
+            Divider()
+
+            // Footer
+            HStack(spacing: 14) {
                 Button("LiteBox'ı Aç") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-
-                if appState.globalStatus.running_projects > 0 {
+                if status.running_projects > 0 {
                     Button("Tümünü Durdur") {
                         Task { await appState.stopAll() }
                     }
-                    .controlSize(.small)
                 }
-
                 Spacer()
-
-                Button("Çıkış") {
+                Button {
                     NSApp.terminate(nil)
+                } label: {
+                    Image(systemName: "power")
                 }
-                .controlSize(.small)
+                .help("LiteBox'tan çık")
             }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
-        .padding(12)
-        .frame(width: 300)
+        .frame(width: 320)
     }
 }

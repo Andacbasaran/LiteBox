@@ -4,142 +4,140 @@ struct RuntimesView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Servisler & Homebrew")
-                            .font(.title2.bold())
-                        Text("LiteBox, sanal makine açmadan bilgisayarındaki native binary'leri proje bazlı izole klasörlerle çalıştırır.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        Task { await appState.refreshRuntimes() }
-                    } label: {
-                        Label("Tekrar Tara", systemImage: "arrow.clockwise")
-                    }
-                }
-
-                if appState.globalStatus.host_vm.running {
-                    let vm = appState.globalStatus.host_vm
+        Form {
+            if appState.globalStatus.host_vm.running {
+                let vm = appState.globalStatus.host_vm
+                Section {
                     HStack(spacing: 12) {
-                        Image(systemName: "flame.fill")
-                            .font(.title2)
-                            .foregroundStyle(.orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Aktif Sanal Makine Tespit Edildi: \(vm.runtime_name)")
+                        IconTile(symbol: "exclamationmark.triangle.fill", tint: .orange, size: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(vm.runtime_name) çalışıyor")
                                 .font(.headline)
-                            Text("Şu an arka planda \(String(format: "%.1f MB", vm.rss_mb)) RAM tüketiyor (\(vm.process_count) süreç). Projelerini LiteBox'a aktarıp \(vm.runtime_name)'ı kapatarak bu belleği hemen geri kazanabilirsin.")
-                                .font(.caption)
+                            Text("Arka planda \(formatMB(vm.rss_mb)) bellek kullanıyor (\(vm.process_count) süreç). docker-compose projelerinizi içe aktarıp bu belleği geri kazanın.")
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("docker-compose İçe Aktar") {
+                        Button("İçe Aktar…") {
                             appState.importDockerCompose()
                         }
                         .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
-                    .padding(14)
-                    .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
-                }
-
-                if let report = appState.runtimeReport {
-                    HStack {
-                        Image(systemName: report.brew_installed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(report.brew_installed ? .green : .red)
-                        VStack(alignment: .leading) {
-                            Text("Homebrew")
-                                .font(.headline)
-                            Text(report.brew_path ?? "Kurulu değil (brew.sh)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    .padding(12)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("PHP Sürümleri")
-                            .font(.headline)
-
-                        ForEach(report.php_versions) { php in
-                            binaryRow(php)
-                        }
-
-                        HStack(spacing: 8) {
-                            Text("Ek sürüm kur:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            ForEach(["php@8.3", "php@8.2"], id: \.self) { formula in
-                                Button("brew install \(formula)") {
-                                    Task { await appState.installFormula(formula) }
-                                }
-                                .controlSize(.small)
-                                .disabled(appState.isBusy || !report.brew_installed)
-                            }
-                        }
-                        .padding(.top, 4)
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Veritabanı, Cache & Mail")
-                            .font(.headline)
-                        binaryRow(report.mysql)
-                        binaryRow(report.postgres)
-                        binaryRow(report.redis)
-                        binaryRow(report.mailpit)
-                    }
-                } else {
-                    ProgressView("Servisler taranıyor...")
-                        .frame(maxWidth: .infinity, minHeight: 200)
+                    .padding(.vertical, 4)
                 }
             }
-            .padding(20)
+
+            if let report = appState.runtimeReport {
+                Section("Paket Yöneticisi") {
+                    row(
+                        title: "Homebrew",
+                        subtitle: report.brew_path ?? "Kurulu değil — brew.sh",
+                        path: nil,
+                        symbol: "mug.fill",
+                        tint: .brown,
+                        installed: report.brew_installed,
+                        formula: nil
+                    )
+                }
+
+                Section {
+                    ForEach(report.php_versions) { php in
+                        row(info: php, style: .of("php"))
+                    }
+                } header: {
+                    Text("PHP")
+                } footer: {
+                    HStack(spacing: 8) {
+                        Text("Ek sürüm yükle:")
+                        ForEach(["php@8.3", "php@8.2"], id: \.self) { formula in
+                            Button(formula) {
+                                Task { await appState.installFormula(formula) }
+                            }
+                            .buttonStyle(.link)
+                            .disabled(appState.isBusy || !report.brew_installed)
+                        }
+                    }
+                }
+
+                Section("Veritabanları") {
+                    row(info: report.mysql, style: .of("mysql"))
+                    row(info: report.postgres, style: .of("postgres"))
+                }
+
+                Section("Önbellek ve E‑posta") {
+                    row(info: report.redis, style: .of("redis"))
+                    row(info: report.mailpit, style: .of("mailpit"))
+                }
+            } else {
+                Section {
+                    HStack {
+                        Spacer()
+                        ProgressView("Servisler taranıyor…")
+                        Spacer()
+                    }
+                    .padding(.vertical, 30)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Servisler")
+        .navigationSubtitle("Homebrew ile yönetilen native çalışma ortamları")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    Task { await appState.refreshRuntimes() }
+                } label: {
+                    Label("Yeniden Tara", systemImage: "arrow.clockwise")
+                }
+                .help("Yeniden tara")
+            }
         }
     }
 
-    private func binaryRow(_ info: BinaryInfo) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: info.installed ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(info.installed ? .green : .orange)
+    private func row(info: BinaryInfo, style: ServiceStyle) -> some View {
+        row(
+            title: info.installed ? info.name.replacingOccurrences(of: "php ", with: "PHP ") : style.title,
+            subtitle: info.version,
+            path: info.path.isEmpty ? nil : info.path,
+            symbol: style.symbol,
+            tint: style.tint,
+            installed: info.installed,
+            formula: info.brew_formula
+        )
+    }
 
+    private func row(title: String, subtitle: String, path: String?, symbol: String, tint: Color, installed: Bool, formula: String?) -> some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: symbol, tint: tint, size: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(info.name)
-                    .font(.headline)
-                Text(info.version)
+                Text(title)
+                    .font(.body.weight(.medium))
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if !info.path.isEmpty {
-                    Text(info.path)
+                if let path {
+                    Text(path)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
-
             Spacer()
-
-            if info.installed {
-                Text("Hazır")
-                    .font(.caption.bold())
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.green.opacity(0.16), in: Capsule())
-                    .foregroundStyle(.green)
-            } else {
-                Button("Homebrew ile Kur") {
-                    Task { await appState.installFormula(info.brew_formula) }
+            if installed {
+                StatusPill(text: "Yüklü", color: .green)
+            } else if let formula {
+                Button("Yükle") {
+                    Task { await appState.installFormula(formula) }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(appState.isBusy)
+            } else {
+                StatusPill(text: "Eksik", color: .orange)
             }
         }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 2)
     }
 }

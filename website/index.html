@@ -3,308 +3,488 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="color-scheme" content="dark" />
-  <title>LiteBox — VM'siz, Ultra Düşük RAM'li Native macOS Docker Alternatifi</title>
-  <meta name="description" content="Rust motoru ve Native SwiftUI arayüzüyle macOS'ta PHP, MySQL ve Redis'i Linux VM olmadan, proje bazlı SSD izolasyonu ve 0 MB boşta RAM ile çalıştırın." />
+  <meta name="color-scheme" content="light dark" />
+  <title>LiteBox — Mac için Sanal Makinesiz Docker Alternatifi</title>
+  <meta name="description" content="Rust motoru ve Native SwiftUI arayüzüyle macOS'ta PHP, MySQL, PostgreSQL, Redis ve Mailpit'i 0 MB boşta RAM ile çalıştırın. Sadece 926 KB." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="canonical" href="https://litebox.andacbasaran.com/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://litebox.andacbasaran.com/" />
-  <meta property="og:title" content="LiteBox — Zero-VM, Ultra-Low-RAM Docker Alternative for macOS" />
-  <meta property="og:description" content="Run PHP, MySQL, and Redis natively on macOS with Rust + SwiftUI. 0 MB idle RAM, SSD-isolated per-project data, and <1s startup." />
+  <meta property="og:title" content="LiteBox — Zero-VM Docker Alternative for Mac" />
+  <meta property="og:description" content="Run PHP, MySQL, PostgreSQL, Redis, and Mailpit natively on macOS with Rust + SwiftUI. 0 MB idle RAM, 926 KB app size." />
   <style>
     :root {
-      color-scheme: dark;
-      --bg: #070B0E;
-      --surface: #0F151A;
-      --surface-2: #161F26;
-      --border: #22303B;
-      --text: #EEF4F7;
-      --muted: #8EA3B0;
-      --accent: #10B981;
-      --accent-bright: #34D399;
-      --accent-soft: rgba(16, 185, 129, 0.14);
-      --danger: #F87171;
-      --cyan: #38BDF8;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      color-scheme: light dark;
+      --bg: #F5F5F7;
+      --surface: #FFFFFF;
+      --surface-2: #F2F2F7;
+      --nav-bg: rgba(245, 245, 247, 0.78);
+      --border: rgba(0, 0, 0, 0.08);
+      --border-strong: rgba(0, 0, 0, 0.14);
+      --text: #1D1D1F;
+      --muted: #6E6E73;
+      --accent: #0071E3;
+      --accent-hover: #0077ED;
+      --green: #16A34A;
+      --green-soft: rgba(22, 163, 74, 0.12);
+      --orange: #EA580C;
+      --orange-soft: rgba(234, 88, 12, 0.12);
+      --red: #DC2626;
+      --shadow: 0 12px 36px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
+      --window-shadow: 0 32px 72px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", sans-serif;
+      --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       accent-color: var(--accent);
     }
 
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #000000;
+        --surface: #1C1C1E;
+        --surface-2: #2C2C2E;
+        --nav-bg: rgba(22, 22, 23, 0.78);
+        --border: rgba(255, 255, 255, 0.11);
+        --border-strong: rgba(255, 255, 255, 0.18);
+        --text: #F5F5F7;
+        --muted: #86868B;
+        --accent: #2997FF;
+        --accent-hover: #40A6FF;
+        --green: #30D158;
+        --green-soft: rgba(48, 209, 88, 0.15);
+        --orange: #FF9F0A;
+        --orange-soft: rgba(255, 159, 10, 0.15);
+        --red: #FF453A;
+        --shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+        --window-shadow: 0 36px 84px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.1);
+      }
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
 
     body {
       font-family: var(--sans);
-      background:
-        radial-gradient(circle at 50% -10%, rgba(16, 185, 129, 0.17), transparent 52%),
-        radial-gradient(circle at 85% 20%, rgba(56, 189, 248, 0.08), transparent 40%),
-        var(--bg);
+      background: var(--bg);
       color: var(--text);
-      line-height: 1.6;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
 
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
 
-    header {
+    /* Apple-style frosted glass navigation */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--nav-bg);
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 0 22px;
+      height: 52px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 20px 0;
-      border-bottom: 1px solid var(--border);
-      gap: 12px;
-      flex-wrap: wrap;
+      gap: 16px;
     }
 
     .brand {
-      font-weight: 800;
-      font-size: 1.18rem;
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
+      font-weight: 600;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
     }
 
-    .brand img { width: 32px; height: 32px; border-radius: 8px; }
+    .brand img {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+    }
 
     .nav {
       display: flex;
       align-items: center;
-      gap: 18px;
-      font-weight: 600;
-      font-size: 0.92rem;
+      gap: 22px;
+      font-size: 0.82rem;
+      color: var(--muted);
     }
 
-    .nav a:hover { color: var(--accent-bright); }
+    .nav a { transition: color 0.15s ease; }
+    .nav a:hover { color: var(--text); }
+
+    .nav-cta {
+      background: var(--accent);
+      color: #FFFFFF !important;
+      padding: 5px 13px;
+      border-radius: 999px;
+      font-weight: 500;
+      font-size: 0.78rem;
+    }
+
+    .nav-cta:hover { background: var(--accent-hover); }
 
     .lang-btn {
-      background: var(--surface);
-      border: 1px solid var(--border);
+      background: transparent;
+      border: 1px solid var(--border-strong);
       color: var(--text);
-      padding: 6px 12px;
-      border-radius: 8px;
+      padding: 4px 10px;
+      border-radius: 999px;
       cursor: pointer;
-      font-weight: 700;
-      font-size: 0.84rem;
+      font-size: 0.75rem;
+      font-weight: 600;
     }
 
-    .lang-btn:hover { border-color: var(--accent); }
+    .wrap { max-width: 1020px; margin: 0 auto; padding: 0 22px; }
 
-    .hero { text-align: center; padding: 66px 0 40px; }
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 78px 0 46px;
+    }
 
-    .pill {
-      display: inline-block;
-      padding: 5px 14px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(16, 185, 129, 0.42);
-      color: #6EE7B7;
-      font-size: 0.8rem;
-      font-weight: 700;
-      letter-spacing: 0.3px;
-      margin-bottom: 18px;
+    .hero-icon {
+      width: 88px;
+      height: 88px;
+      margin: 0 auto 22px;
+      display: block;
+      filter: drop-shadow(0 14px 26px rgba(15, 168, 127, 0.28));
+    }
+
+    .eyebrow {
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--green);
+      letter-spacing: -0.01em;
+      margin-bottom: 10px;
     }
 
     h1 {
-      font-size: clamp(2rem, 4.8vw, 3.35rem);
-      line-height: 1.12;
-      margin-bottom: 18px;
-      font-weight: 800;
-      letter-spacing: -0.025em;
+      font-size: clamp(2.35rem, 5.4vw, 4rem);
+      font-weight: 700;
+      letter-spacing: -0.035em;
+      line-height: 1.06;
+      max-width: 820px;
+      margin: 0 auto 18px;
     }
 
-    .grad {
-      background: linear-gradient(135deg, #34D399, #38BDF8);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-
-    .lead {
-      max-width: 740px;
-      margin: 0 auto 28px;
+    .hero-sub {
+      font-size: clamp(1.06rem, 2vw, 1.32rem);
       color: var(--muted);
-      font-size: 1.06rem;
+      max-width: 650px;
+      margin: 0 auto 30px;
+      font-weight: 400;
+      letter-spacing: -0.012em;
     }
 
     .cta-row {
       display: flex;
-      flex-wrap: wrap;
       justify-content: center;
-      gap: 12px;
-      margin-bottom: 20px;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
     }
 
     .btn {
       display: inline-flex;
       align-items: center;
       gap: 8px;
-      padding: 12px 20px;
-      border-radius: 10px;
-      font-weight: 700;
-      border: 1px solid var(--border);
-      background: var(--surface);
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-size: 0.95rem;
+      font-weight: 500;
       cursor: pointer;
-      color: var(--text);
-      font-size: 0.94rem;
-      transition: border-color 0.15s ease, transform 0.15s ease;
+      transition: transform 0.15s ease, background 0.15s ease;
     }
 
-    .btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .btn:active { transform: scale(0.98); }
 
     .btn-primary {
       background: var(--accent);
-      color: #041A12;
-      border-color: #34D399;
+      color: #FFFFFF;
     }
 
-    .cmd-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 12px;
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: transparent;
+      color: var(--accent);
+      border: 1px solid var(--accent);
+    }
+
+    .btn-secondary:hover { background: rgba(0, 113, 227, 0.08); }
+
+    .hero-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 44px;
+    }
+
+    /* Native macOS Window Showcase */
+    .mac-window {
       background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 18px;
-      font-family: var(--mono);
-      font-size: 0.84rem;
-      color: #6EE7B7;
-      cursor: pointer;
-      max-width: 100%;
-      overflow-x: auto;
-    }
-
-    .cmd-pill:hover { border-color: var(--accent); }
-    .cmd-copy { color: var(--muted); font-size: 0.78rem; font-family: var(--sans); font-weight: 600; }
-
-    .stats {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-      gap: 14px;
-      margin: 30px 0 48px;
-    }
-
-    .stat {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 20px;
-      text-align: center;
-    }
-
-    .stat-val {
-      font-size: 1.7rem;
-      font-weight: 800;
-      color: var(--accent-bright);
-      font-family: var(--mono);
-    }
-
-    .stat-lbl { font-size: 0.86rem; color: var(--muted); margin-top: 4px; }
-
-    section { padding: 36px 0; }
-    .section-title { font-size: 1.65rem; font-weight: 800; margin-bottom: 10px; letter-spacing: -0.02em; }
-    .section-sub { color: var(--muted); margin-bottom: 24px; max-width: 680px; }
-
-    /* Simulated macOS Window Preview */
-    .mockup {
-      background: var(--surface);
-      border: 1px solid var(--border);
       border-radius: 16px;
+      border: 1px solid var(--border);
+      box-shadow: var(--window-shadow);
       overflow: hidden;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-      margin: 20px 0 12px;
+      text-align: left;
+      margin: 0 auto 64px;
     }
 
-    .mockup-bar {
+    .mac-titlebar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 16px;
+      padding: 13px 16px;
       background: var(--surface-2);
       border-bottom: 1px solid var(--border);
-      font-size: 0.82rem;
-      color: var(--muted);
+      font-size: 0.8rem;
     }
 
-    .dots { display: flex; gap: 7px; }
-    .dot { width: 11px; height: 11px; border-radius: 50%; }
-    .dot.r { background: #EF4444; }
-    .dot.y { background: #F59E0B; }
-    .dot.g { background: #10B981; }
+    .traffic { display: flex; gap: 8px; }
+    .tl { width: 12px; height: 12px; border-radius: 50%; }
+    .tl.r { background: #FF5F57; }
+    .tl.y { background: #FEBC2E; }
+    .tl.g { background: #28C840; }
 
-    .mockup-body {
+    .mac-body {
       display: grid;
-      grid-template-columns: 220px 1fr;
-      min-height: 250px;
+      grid-template-columns: 230px 1fr;
     }
 
-    @media (max-width: 720px) {
-      .mockup-body { grid-template-columns: 1fr; }
+    @media (max-width: 760px) {
+      .mac-body { grid-template-columns: 1fr; }
+      .nav a:not(.nav-cta) { display: none; }
     }
 
-    .mockup-side {
-      padding: 16px;
+    .mac-sidebar {
+      padding: 14px;
+      background: var(--surface-2);
       border-right: 1px solid var(--border);
-      background: rgba(255, 255, 255, 0.015);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
     }
 
-    .mockup-main { padding: 18px 20px; }
+    .sb-head {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      padding: 4px 8px;
+    }
 
-    .svc-row {
+    .sb-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 0.84rem;
+    }
+
+    .sb-item.active {
+      background: rgba(0, 113, 227, 0.14);
+      font-weight: 600;
+    }
+
+    .avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.72rem;
+      flex-shrink: 0;
+    }
+
+    .sb-mem {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 0.74rem;
+    }
+
+    .bar-track {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--border);
+      margin-top: 4px;
+      margin-bottom: 8px;
+      overflow: hidden;
+    }
+
+    .bar-fill { height: 100%; border-radius: 999px; }
+
+    .mac-detail { padding: 20px 22px; }
+
+    .gauges {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      padding-bottom: 18px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      text-align: center;
+    }
+
+    .gauge-val {
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .gauge-lbl { font-size: 0.75rem; color: var(--muted); }
+
+    .mac-group {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .mac-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       padding: 11px 14px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: var(--surface-2);
-      margin-bottom: 10px;
-      font-family: var(--mono);
-      font-size: 0.84rem;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.86rem;
       flex-wrap: wrap;
     }
 
-    .badge-up {
+    .mac-row:last-child { border-bottom: none; }
+
+    .svc-left { display: flex; align-items: center; gap: 10px; }
+
+    .tile {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 0.72rem;
+    }
+
+    .pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      color: var(--accent-bright);
-      font-weight: 700;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: var(--green-soft);
+      color: var(--green);
     }
 
-    .badge-up::before {
+    .pill::before {
       content: "";
-      width: 8px;
-      height: 8px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
-      background: var(--accent-bright);
+      background: currentColor;
     }
 
-    /* Feature Grid */
-    .grid {
+    .switch {
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--green);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    }
+
+    /* Sections & Bento Grid */
+    section { padding: 54px 0; }
+
+    .sec-head { text-align: center; max-width: 680px; margin: 0 auto 36px; }
+    .sec-head h2 {
+      font-size: clamp(1.75rem, 3.6vw, 2.55rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      margin-bottom: 10px;
+    }
+    .sec-head p { color: var(--muted); font-size: 1.02rem; }
+
+    .bento {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      grid-template-columns: repeat(12, 1fr);
       gap: 16px;
     }
 
-    .card {
+    .b-card {
+      grid-column: span 4;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 20px;
+      border-radius: 22px;
+      padding: 26px;
+      box-shadow: var(--shadow);
     }
 
-    .card h3 { font-size: 1.04rem; margin-bottom: 8px; }
-    .card p { font-size: 0.9rem; color: var(--muted); }
+    .b-card.wide { grid-column: span 6; }
+
+    @media (max-width: 820px) {
+      .b-card, .b-card.wide { grid-column: span 12; }
+    }
+
+    .b-num {
+      font-size: 2.3rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--green);
+      margin-bottom: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .b-card h3 {
+      font-size: 1.12rem;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      margin-bottom: 8px;
+    }
+
+    .b-card p { font-size: 0.92rem; color: var(--muted); }
 
     /* Responsive Accessible Comparison Table (Modern Web Guidance) */
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
       container-type: inline-size;
-      border: 1px solid var(--border);
-      border-radius: 14px;
       background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
     }
 
     table {
@@ -316,11 +496,11 @@
 
     caption {
       text-align: left;
-      padding: 14px 18px;
-      font-weight: 700;
+      padding: 16px 20px;
+      font-weight: 600;
       color: var(--muted);
       border-bottom: 1px solid var(--border);
-      font-size: 0.86rem;
+      font-size: 0.84rem;
     }
 
     thead {
@@ -331,7 +511,7 @@
     }
 
     th, td {
-      padding: 13px 18px;
+      padding: 14px 20px;
       text-align: left;
       border-bottom: 1px solid var(--border);
     }
@@ -343,11 +523,11 @@
       position: sticky;
       inset-inline-start: 0;
       background: var(--surface);
-      font-weight: 700;
+      font-weight: 600;
     }
 
-    .val-bad { color: var(--danger); font-family: var(--mono); }
-    .val-good { color: var(--accent-bright); font-family: var(--mono); font-weight: 700; }
+    .val-bad { color: var(--red); font-family: var(--mono); font-size: 0.86rem; }
+    .val-good { color: var(--green); font-family: var(--mono); font-weight: 700; font-size: 0.86rem; }
 
     @container (width < 600px) {
       table, thead, tbody, tr, th, td { display: block; }
@@ -355,7 +535,7 @@
       tbody tr {
         margin: 12px;
         border: 1px solid var(--border);
-        border-radius: 10px;
+        border-radius: 12px;
         overflow: hidden;
       }
       tbody th {
@@ -365,358 +545,363 @@
         background: var(--surface-2);
       }
       table {
-        --label-2: "Docker Desktop (macOS)";
-        --label-3: "LiteBox (Rust + SwiftUI)";
+        --label-2: "Docker Desktop";
+        --label-3: "OrbStack";
+        --label-4: "LiteBox";
       }
-      td:nth-child(2)::before {
-        content: var(--label-2) ": ";
-        color: var(--muted);
-        font-family: var(--sans);
-        font-weight: 600;
-      }
-      td:nth-child(3)::before {
-        content: var(--label-3) ": ";
-        color: var(--muted);
-        font-family: var(--sans);
-        font-weight: 600;
-      }
+      td:nth-child(2)::before { content: var(--label-2) ": "; color: var(--muted); font-family: var(--sans); }
+      td:nth-child(3)::before { content: var(--label-3) ": "; color: var(--muted); font-family: var(--sans); }
+      td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--muted); font-family: var(--sans); }
+    }
+
+    /* Install Box */
+    .install-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 32px;
+      box-shadow: var(--shadow);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 28px;
+      align-items: center;
+    }
+
+    @media (max-width: 760px) {
+      .install-card { grid-template-columns: 1fr; }
     }
 
     pre {
-      background: var(--surface);
+      background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 18px;
-      overflow-x: auto;
+      padding: 16px;
       font-family: var(--mono);
-      font-size: 0.85rem;
-      color: #D1FAE5;
+      font-size: 0.82rem;
+      overflow-x: auto;
       line-height: 1.65;
     }
 
     footer {
       border-top: 1px solid var(--border);
-      padding: 28px 0 42px;
-      margin-top: 32px;
+      padding: 28px 0 44px;
+      margin-top: 24px;
+      font-size: 0.8rem;
+      color: var(--muted);
       display: flex;
       justify-content: space-between;
-      align-items: center;
       flex-wrap: wrap;
       gap: 12px;
-      color: var(--muted);
-      font-size: 0.86rem;
     }
 
-    footer a:hover { color: var(--accent-bright); }
+    footer a:hover { color: var(--text); }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
+  <header class="topbar">
+    <div class="topbar-inner">
       <a href="#" class="brand">
-        <img src="./favicon.svg" alt="LiteBox logo" />
+        <img src="./favicon.svg" alt="LiteBox" />
         <span>LiteBox</span>
       </a>
       <nav class="nav" aria-label="Primary">
-        <a href="#compare" data-i18n="nav_compare">Karşılaştırma</a>
         <a href="#features" data-i18n="nav_features">Özellikler</a>
+        <a href="#compare" data-i18n="nav_compare">Karşılaştırma</a>
         <a href="#install" data-i18n="nav_install">Kurulum</a>
         <a href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener">GitHub</a>
-        <button class="lang-btn" id="langToggle" type="button" aria-label="Switch language">EN</button>
+        <button class="lang-btn" id="langToggle" type="button">EN</button>
+        <a class="nav-cta" href="/download/dmg" data-i18n="nav_dl">İndir</a>
       </nav>
-    </header>
+    </div>
+  </header>
 
-    <main>
-      <section class="hero">
-        <div class="pill" data-i18n="hero_pill">macOS 14+ · Rust Core + Native SwiftUI · MIT Açık Kaynak</div>
-        <h1 data-i18n="hero_title">
-          Docker'ın RAM yükü olmadan<br />
-          <span class="grad">0 MB Boşta RAM</span> ile PHP, MySQL &amp; Redis
-        </h1>
-        <p class="lead" data-i18n="hero_lead">
-          macOS'ta arka planda 4 GB RAM yiyen Linux sanal makinesine elveda deyin. LiteBox, Rust motoru ve Native SwiftUI menü çubuğu uygulamasıyla her proje için SSD'de izole geliştirme ortamı sunar.
-        </p>
+  <main class="wrap">
+    <section class="hero">
+      <img class="hero-icon" src="./favicon.svg" alt="LiteBox App Icon" />
+      <div class="eyebrow" data-i18n="eyebrow">LiteBox 0.3 · macOS 14+ için Native</div>
+      <h1 data-i18n="hero_title">Sanal makine yok.<br />Boşta sıfır RAM.</h1>
+      <p class="hero-sub" data-i18n="hero_sub">
+        PHP, MySQL, PostgreSQL, Redis ve Mailpit'i Mac'inizde Docker Desktop veya OrbStack olmadan çalıştırın. Rust çekirdeği, Native SwiftUI arayüzü.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
+        <a class="btn btn-secondary" href="https://github.com/Andacbasaran/LiteBox/releases/latest" target="_blank" rel="noopener" data-i18n="cta_rel">Sürümler &amp; .zip</a>
+      </div>
+      <div class="hero-meta" data-i18n="hero_meta">Apple Silicon · Sadece 926 KB · MIT Açık Kaynak</div>
 
-        <div class="cta-row">
-          <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_download">
-            macOS İndir (.dmg — Apple Silicon)
-          </a>
-          <a class="btn" href="https://github.com/Andacbasaran/LiteBox/releases/latest" target="_blank" rel="noopener" data-i18n="cta_releases">
-            Tüm Sürümler &amp; .zip
-          </a>
-          <a class="btn" href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener" data-i18n="cta_github">
-            GitHub
-          </a>
+      <div class="mac-window" aria-label="LiteBox macOS preview">
+        <div class="mac-titlebar">
+          <div class="traffic"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span></div>
+          <span style="font-weight:600;">eticaret-api — ~/Projects/eticaret</span>
+          <span style="color:var(--green); font-weight:600; font-family:var(--mono);">221 MB RAM</span>
         </div>
-
-        <button class="cmd-pill" id="copyInstall" type="button" title="Kopyala">
-          <code>git clone https://github.com/Andacbasaran/LiteBox.git &amp;&amp; cd LiteBox &amp;&amp; ./scripts/build-app.sh</code>
-          <span class="cmd-copy" id="copyLabel" data-i18n="copy">Kopyala</span>
-        </button>
-
-        <div class="stats">
-          <div class="stat">
-            <div class="stat-val">0 MB</div>
-            <div class="stat-lbl" data-i18n="stat_idle">Kapalıyken RAM tüketimi</div>
-          </div>
-          <div class="stat">
-            <div class="stat-val">~217 MB</div>
-            <div class="stat-lbl" data-i18n="stat_active">PHP 8.4 + MySQL 9.5 aktif RAM</div>
-          </div>
-          <div class="stat">
-            <div class="stat-val">&lt; 1s</div>
-            <div class="stat-lbl" data-i18n="stat_boot">VM beklemeden anında açılış</div>
-          </div>
-          <div class="stat">
-            <div class="stat-val">100% Native</div>
-            <div class="stat-lbl" data-i18n="stat_native">Rust CLI + SwiftUI Menu Bar</div>
-          </div>
-        </div>
-      </section>
-
-      <section aria-label="LiteBox preview">
-        <div class="mockup">
-          <div class="mockup-bar">
-            <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
-            <span>LiteBox.app — Native SwiftUI + Rust Engine</span>
-            <span style="color: #34D399; font-family: var(--mono); font-weight: 700;">217.1 MB RAM · VM Yok</span>
-          </div>
-          <div class="mockup-body">
-            <div class="mockup-side">
-              <div style="font-size:0.75rem; color:var(--muted); margin-bottom:10px; font-weight:700; text-transform:uppercase;">Projeler</div>
-              <div style="padding:8px 10px; border-radius:8px; background:var(--accent-soft); border:1px solid rgba(16,185,129,0.35); margin-bottom:8px;">
-                <div style="font-weight:700; font-size:0.88rem;">● eticaret-api</div>
-                <div style="font-size:0.74rem; color:#6EE7B7; font-family:var(--mono);">217.1 MB RAM</div>
+        <div class="mac-body">
+          <div class="mac-sidebar">
+            <div>
+              <div class="sb-head">Projeler</div>
+              <div class="sb-item active">
+                <span class="avatar" style="background:linear-gradient(135deg,#34C759,#0FA87F);">E</span>
+                <div>
+                  <div>eticaret-api</div>
+                  <div style="font-size:0.72rem; color:var(--muted);">221 MB · 3 servis</div>
+                </div>
               </div>
-              <div style="padding:8px 10px; border-radius:8px; color:var(--muted); font-size:0.86rem;">○ crm-panel <span style="font-size:0.72rem;">(0 MB)</span></div>
-              <div style="padding:8px 10px; border-radius:8px; color:var(--muted); font-size:0.86rem;">○ blog-v2 <span style="font-size:0.72rem;">(0 MB)</span></div>
-            </div>
-            <div class="mockup-main">
-              <div class="svc-row">
-                <span class="badge-up">PHP 8.4</span>
-                <span style="color:var(--muted);">http://127.0.0.1:8000</span>
-                <span style="color:var(--accent-bright); font-weight:700;">27.1 MB</span>
+              <div class="sb-item">
+                <span class="avatar" style="background:linear-gradient(135deg,#5856D6,#007AFF);">C</span>
+                <div>
+                  <div>crm-panel</div>
+                  <div style="font-size:0.72rem; color:var(--muted);">Uykuda</div>
+                </div>
               </div>
-              <div class="svc-row">
-                <span class="badge-up">MySQL 9.5</span>
-                <span style="color:var(--muted);">127.0.0.1:3306 · performance_schema=OFF</span>
-                <span style="color:var(--accent-bright); font-weight:700;">190.0 MB</span>
-              </div>
-              <div class="svc-row">
-                <span class="badge-up">Redis</span>
-                <span style="color:var(--muted);">127.0.0.1:6379 · maxmemory 32mb</span>
-                <span style="color:var(--accent-bright); font-weight:700;">~6.5 MB</span>
+              <div class="sb-item">
+                <span class="avatar" style="background:linear-gradient(135deg,#FF9500,#FF3B30);">B</span>
+                <div>
+                  <div>blog-v2</div>
+                  <div style="font-size:0.72rem; color:var(--muted);">Uykuda</div>
+                </div>
               </div>
             </div>
+            <div class="sb-mem">
+              <div style="display:flex; justify-content:space-between; font-weight:600;">
+                <span>LiteBox</span>
+                <span style="color:var(--green); font-family:var(--mono);">221 MB</span>
+              </div>
+              <div class="bar-track"><div class="bar-fill" style="width:28%; background:var(--green);"></div></div>
+              <div style="display:flex; justify-content:space-between; font-weight:600;">
+                <span>OrbStack</span>
+                <span style="color:var(--orange); font-family:var(--mono);">797 MB</span>
+              </div>
+              <div class="bar-track" style="margin-bottom:0;"><div class="bar-fill" style="width:100%; background:var(--orange);"></div></div>
+            </div>
+          </div>
+
+          <div class="mac-detail">
+            <div class="gauges">
+              <div>
+                <div class="gauge-val" style="color:var(--green);">221 MB</div>
+                <div class="gauge-lbl" data-i18n="g_ram">Canlı Bellek</div>
+              </div>
+              <div>
+                <div class="gauge-val" style="color:var(--accent);">202 MB</div>
+                <div class="gauge-lbl" data-i18n="g_ssd">İzole SSD</div>
+              </div>
+              <div>
+                <div class="gauge-val">3 / 3</div>
+                <div class="gauge-lbl" data-i18n="g_svc">Aktif Servis</div>
+              </div>
+            </div>
+
+            <div class="mac-group">
+              <div class="mac-row">
+                <div class="svc-left">
+                  <span class="tile" style="background:linear-gradient(135deg,#5856D6,#3634A3);">&lt;/&gt;</span>
+                  <div>
+                    <div style="font-weight:600;">PHP 8.4 <span style="color:var(--muted); font-weight:400;">:8000</span></div>
+                    <div style="font-size:0.75rem; color:var(--muted); font-family:var(--mono);">http://127.0.0.1:8000</div>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <span style="font-family:var(--mono); font-size:0.8rem;">27 MB</span>
+                  <span class="pill">Çalışıyor</span>
+                  <span class="switch"></span>
+                </div>
+              </div>
+              <div class="mac-row">
+                <div class="svc-left">
+                  <span class="tile" style="background:linear-gradient(135deg,#007AFF,#0051D5);">DB</span>
+                  <div>
+                    <div style="font-weight:600;">MySQL 9.5 <span style="color:var(--muted); font-weight:400;">:3306</span></div>
+                    <div style="font-size:0.75rem; color:var(--muted); font-family:var(--mono);">mysql://root@127.0.0.1:3306/app</div>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <span style="font-family:var(--mono); font-size:0.8rem;">190 MB</span>
+                  <span class="pill">Çalışıyor</span>
+                  <span class="switch"></span>
+                </div>
+              </div>
+              <div class="mac-row">
+                <div class="svc-left">
+                  <span class="tile" style="background:linear-gradient(135deg,#FF3B30,#D70015);">⚡</span>
+                  <div>
+                    <div style="font-weight:600;">Redis <span style="color:var(--muted); font-weight:400;">:6379</span></div>
+                    <div style="font-size:0.75rem; color:var(--muted); font-family:var(--mono);">redis://127.0.0.1:6379</div>
+                  </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px;">
+                  <span style="font-family:var(--mono); font-size:0.8rem;">6 MB</span>
+                  <span class="pill">Çalışıyor</span>
+                  <span class="switch"></span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <section id="compare">
-        <h2 class="section-title" data-i18n="cmp_title">Docker Desktop vs LiteBox</h2>
-        <p class="section-sub" data-i18n="cmp_sub">Apple Silicon Mac üzerinde gerçek RSS RAM ölçümleriyle karşılaştırma:</p>
-        <div tabindex="0" role="region" aria-labelledby="compare-caption" class="table-wrapper">
-          <table>
-            <caption id="compare-caption" data-i18n="cmp_caption">macOS üzerinde PHP + MySQL geliştirme ortamı kaynak tüketimi</caption>
-            <thead>
-              <tr>
-                <th scope="col" data-i18n="col_metric">Ölçüm</th>
-                <th scope="col">Docker Desktop (macOS)</th>
-                <th scope="col">LiteBox (Rust + SwiftUI)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row" data-i18n="row_idle">Boşta RAM (servisler kapalı)</th>
-                <td class="val-bad">2,000 – 4,000+ MB</td>
-                <td class="val-good">0 MB</td>
-              </tr>
-              <tr>
-                <th scope="row" data-i18n="row_active">PHP + MySQL aktif RAM</th>
-                <td class="val-bad">3,000 – 6,000+ MB</td>
-                <td class="val-good">~150 – 220 MB</td>
-              </tr>
-              <tr>
-                <th scope="row" data-i18n="row_boot">Başlatma süresi</th>
-                <td class="val-bad">15 – 40 sn (VM boot)</td>
-                <td class="val-good">&lt; 1 sn</td>
-              </tr>
-              <tr>
-                <th scope="row" data-i18n="row_ui">Arayüz teknolojisi</th>
-                <td class="val-bad">Electron (~250 MB)</td>
-                <td class="val-good">Native SwiftUI (~20 MB)</td>
-              </tr>
-              <tr>
-                <th scope="row" data-i18n="row_iso">Veri izolasyonu</th>
-                <td>Sanal disk imajı (.raw)</td>
-                <td class="val-good">Proje bazlı SSD (~/.litebox)</td>
-              </tr>
-            </tbody>
-          </table>
+    <section id="features">
+      <div class="sec-head">
+        <h2 data-i18n="feat_h">Mac'iniz için tasarlandı.</h2>
+        <p data-i18n="feat_p">Docker'ın izolasyon konforu, Apple Silicon'un gerçek hızı ve sıfır sanal makine maliyetiyle.</p>
+      </div>
+      <div class="bento">
+        <article class="b-card wide">
+          <div class="b-num">0 MB</div>
+          <h3 data-i18n="b1_t">Kullanılmadığında sıfır bellek</h3>
+          <p data-i18n="b1_d">Auto-Sleep ile kullanılmayan projeler 15, 30 veya 60 dakika sonra otomatik kapanır. Arka planda bekleyen Linux sanal makinesi yok.</p>
+        </article>
+        <article class="b-card wide">
+          <div class="b-num" style="color:var(--accent);">1 Tık</div>
+          <h3 data-i18n="b2_t">docker-compose.yml İçe Aktarma</h3>
+          <p data-i18n="b2_d">Mevcut projendeki docker-compose.yml dosyasını seç; LiteBox PHP sürümü, MySQL, PostgreSQL, Redis ve Mailpit'i çakışmasız portlarla aktarır.</p>
+        </article>
+        <article class="b-card">
+          <h3 data-i18n="b3_t">Proje Bazlı SSD İzolasyonu</h3>
+          <p data-i18n="b3_d">Her projenin kendi MySQL/PostgreSQL datadir'ı, Redis dump.rdb'si ve php.ini dosyası ~/.litebox altında izole saklanır.</p>
+        </article>
+        <article class="b-card">
+          <h3 data-i18n="b4_t">Otomatik DB &amp; .env</h3>
+          <p data-i18n="b4_d">Veritabanı ilk açılışta otomatik oluşturulur. Tek tıkla .env kopyala veya doğrudan MySQL, psql, redis-cli terminalini aç.</p>
+        </article>
+        <article class="b-card">
+          <h3 data-i18n="b5_t">Native SwiftUI + Rust</h3>
+          <p data-i18n="b5_d">Electron yok. 926 KB kurulum paketi, macOS Menü Çubuğu entegrasyonu, canlı Swift Charts bellek grafiği ve yerleşik CLI.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="compare">
+      <div class="sec-head">
+        <h2 data-i18n="cmp_h">Rakamlar ortada.</h2>
+        <p data-i18n="cmp_p">Apple Silicon Mac üzerinde ölçülen gerçek kaynak tüketimi.</p>
+      </div>
+      <div tabindex="0" role="region" aria-labelledby="compare-caption" class="table-wrapper">
+        <table>
+          <caption id="compare-caption" data-i18n="cmp_cap">macOS üzerinde PHP + MySQL geliştirme ortamı karşılaştırması</caption>
+          <thead>
+            <tr>
+              <th scope="col" data-i18n="col_m">Ölçüm</th>
+              <th scope="col">Docker Desktop</th>
+              <th scope="col">OrbStack</th>
+              <th scope="col">LiteBox</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row" data-i18n="r_idle">Boşta RAM</th>
+              <td class="val-bad">2,000 – 4,000+ MB</td>
+              <td class="val-bad">300 – 800 MB</td>
+              <td class="val-good">0 MB</td>
+            </tr>
+            <tr>
+              <th scope="row" data-i18n="r_active">PHP + MySQL aktif</th>
+              <td class="val-bad">3,000 – 6,000+ MB</td>
+              <td class="val-bad">800 – 1,500 MB</td>
+              <td class="val-good">~220 MB</td>
+            </tr>
+            <tr>
+              <th scope="row" data-i18n="r_size">Kurulum boyutu</th>
+              <td class="val-bad">~600 MB</td>
+              <td>~180 MB</td>
+              <td class="val-good">926 KB</td>
+            </tr>
+            <tr>
+              <th scope="row" data-i18n="r_boot">Başlatma süresi</th>
+              <td class="val-bad">15 – 40 sn</td>
+              <td>2 – 4 sn</td>
+              <td class="val-good">&lt; 1 sn</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="install-card">
+        <div>
+          <h2 style="font-size:1.7rem; letter-spacing:-0.025em; margin-bottom:10px;" data-i18n="inst_h">Saniyeler içinde başla.</h2>
+          <p style="color:var(--muted); margin-bottom:20px;" data-i18n="inst_p">
+            macOS 14+ (.dmg) paketini indirip Uygulamalar klasörüne sürükleyin ya da kaynaktan tek komutla derleyin.
+          </p>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <a class="btn btn-primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
+            <a class="btn btn-secondary" href="/download/checksums">SHA256</a>
+          </div>
         </div>
-      </section>
+        <div>
+          <pre><code># Gatekeeper (açık kaynak imzasız derleme)
+xattr -cr /Applications/LiteBox.app
+open /Applications/LiteBox.app
 
-      <section id="features">
-        <h2 class="section-title" data-i18n="feat_title">Neden Geliştiriciler LiteBox'ı Seçiyor?</h2>
-        <p class="section-sub" data-i18n="feat_sub">Docker'ın proje izolasyonu konforunu, native hız ve sıfır sanal makine maliyetiyle birleştirir.</p>
-        <div class="grid">
-          <article class="card">
-            <h3 data-i18n="f1_t">Proje Bazlı SSD İzolasyonu</h3>
-            <p data-i18n="f1_d">Her projenin kendi MySQL datadir'ı, Redis dump.rdb'si, php.ini dosyası ve logları ~/.litebox/projects altında izole tutulur.</p>
-          </article>
-          <article class="card">
-            <h3 data-i18n="f2_t">Ultra Düşük RAM MySQL Profili</h3>
-            <p data-i18n="f2_d">performance_schema=OFF, mysqlx=0 ve ayarlanabilir innodb_buffer_pool_size ile MySQL'in gereksiz yüzlerce MB belleğini keser.</p>
-          </article>
-          <article class="card">
-            <h3 data-i18n="f3_t">Native SwiftUI + Menu Bar</h3>
-            <p data-i18n="f3_d">Electron yok. Menü çubuğunda canlı RAM tüketimini görün, tek tıkla projeleri başlatın veya tüm servisleri durdurun.</p>
-          </article>
-          <article class="card">
-            <h3 data-i18n="f4_t">Çoklu PHP Sürümü &amp; Homebrew</h3>
-            <p data-i18n="f4_d">Yüklü php ve php@8.x sürümlerini otomatik tanır. Eksik servisleri (ör. Redis) uygulama içinden tek tıkla Homebrew ile kurar.</p>
-          </article>
-          <article class="card">
-            <h3 data-i18n="f5_t">Hem GUI Hem Terminal CLI</h3>
-            <p data-i18n="f5_d">Rust ile yazılmış litebox CLI ile terminalden docker compose gibi up, down, status ve logs komutlarını çalıştırın.</p>
-          </article>
-          <article class="card">
-            <h3 data-i18n="f6_t">Temiz Kapatma (Veri Kaybı Yok)</h3>
-            <p data-i18n="f6_d">Servisleri SIGTERM ile zarifçe kapatır; MySQL ve Redis tüm verileri SSD'ye güvenle yazdıktan sonra belleği tamamen boşaltır.</p>
-          </article>
+# veya kaynaktan derle:
+git clone https://github.com/Andacbasaran/LiteBox.git
+cd LiteBox &amp;&amp; ./scripts/build-app.sh</code></pre>
         </div>
-      </section>
-
-      <section id="install">
-        <h2 class="section-title" data-i18n="inst_title">1 Dakikada Kur &amp; Çalıştır</h2>
-        <p class="section-sub" data-i18n="inst_sub">macOS 14+, Homebrew, Rust ve Xcode Command Line Tools ile doğrudan derleyip kullanabilirsiniz:</p>
-        <pre><code>git clone https://github.com/Andacbasaran/LiteBox.git
-cd LiteBox
-chmod +x scripts/build-app.sh
-./scripts/build-app.sh
-open dist/LiteBox.app</code></pre>
-      </section>
-    </main>
+      </div>
+    </section>
 
     <footer>
       <span>LiteBox · MIT License © 2026 <a href="https://github.com/Andacbasaran" target="_blank" rel="noopener">Andaç Başaran</a></span>
-      <span><a href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener">GitHub Repository</a></span>
+      <span><a href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/Andacbasaran/LiteBox/releases/latest" target="_blank" rel="noopener">Releases</a></span>
     </footer>
-  </div>
+  </main>
 
   <script>
-    const translations = {
+    const dict = {
       tr: {
-        nav_compare: "Karşılaştırma",
-        nav_features: "Özellikler",
-        nav_install: "Kurulum",
-        hero_pill: "macOS 14+ · Rust Core + Native SwiftUI · MIT Açık Kaynak",
-        hero_title: 'Docker\'ın RAM yükü olmadan<br /><span class="grad">0 MB Boşta RAM</span> ile PHP, MySQL &amp; Redis',
-        hero_lead: "macOS'ta arka planda 4 GB RAM yiyen Linux sanal makinesine elveda deyin. LiteBox, Rust motoru ve Native SwiftUI menü çubuğu uygulamasıyla her proje için SSD'de izole geliştirme ortamı sunar.",
-        cta_download: "macOS İndir (.dmg — Apple Silicon)",
-        cta_releases: "Tüm Sürümler & .zip",
-        cta_github: "GitHub",
-        copy: "Kopyala",
-        copied: "Kopyalandı!",
-        stat_idle: "Kapalıyken RAM tüketimi",
-        stat_active: "PHP 8.4 + MySQL 9.5 aktif RAM",
-        stat_boot: "VM beklemeden anında açılış",
-        stat_native: "Rust CLI + SwiftUI Menu Bar",
-        cmp_title: "Docker Desktop vs LiteBox",
-        cmp_sub: "Apple Silicon Mac üzerinde gerçek RSS RAM ölçümleriyle karşılaştırma:",
-        cmp_caption: "macOS üzerinde PHP + MySQL geliştirme ortamı kaynak tüketimi",
-        col_metric: "Ölçüm",
-        row_idle: "Boşta RAM (servisler kapalı)",
-        row_active: "PHP + MySQL aktif RAM",
-        row_boot: "Başlatma süresi",
-        row_ui: "Arayüz teknolojisi",
-        row_iso: "Veri izolasyonu",
-        feat_title: "Neden Geliştiriciler LiteBox'ı Seçiyor?",
-        feat_sub: "Docker'ın proje izolasyonu konforunu, native hız ve sıfır sanal makine maliyetiyle birleştirir.",
-        f1_t: "Proje Bazlı SSD İzolasyonu",
-        f1_d: "Her projenin kendi MySQL datadir'ı, Redis dump.rdb'si, php.ini dosyası ve logları ~/.litebox/projects altında izole tutulur.",
-        f2_t: "Ultra Düşük RAM MySQL Profili",
-        f2_d: "performance_schema=OFF, mysqlx=0 ve ayarlanabilir innodb_buffer_pool_size ile MySQL'in gereksiz yüzlerce MB belleğini keser.",
-        f3_t: "Native SwiftUI + Menu Bar",
-        f3_d: "Electron yok. Menü çubuğunda canlı RAM tüketimini görün, tek tıkla projeleri başlatın veya tüm servisleri durdurun.",
-        f4_t: "Çoklu PHP Sürümü & Homebrew",
-        f4_d: "Yüklü php ve php@8.x sürümlerini otomatik tanır. Eksik servisleri (ör. Redis) uygulama içinden tek tıkla Homebrew ile kurar.",
-        f5_t: "Hem GUI Hem Terminal CLI",
-        f5_d: "Rust ile yazılmış litebox CLI ile terminalden docker compose gibi up, down, status ve logs komutlarını çalıştırın.",
-        f6_t: "Temiz Kapatma (Veri Kaybı Yok)",
-        f6_d: "Servisleri SIGTERM ile zarifçe kapatır; MySQL ve Redis tüm verileri SSD'ye güvenle yazdıktan sonra belleği tamamen boşaltır.",
-        inst_title: "1 Dakikada Kur & Çalıştır",
-        inst_sub: "macOS 14+, Homebrew, Rust ve Xcode Command Line Tools ile doğrudan derleyip kullanabilirsiniz:"
+        nav_features: "Özellikler", nav_compare: "Karşılaştırma", nav_install: "Kurulum", nav_dl: "İndir",
+        eyebrow: "LiteBox 0.3 · macOS 14+ için Native",
+        hero_title: "Sanal makine yok.<br />Boşta sıfır RAM.",
+        hero_sub: "PHP, MySQL, PostgreSQL, Redis ve Mailpit'i Mac'inizde Docker Desktop veya OrbStack olmadan çalıştırın. Rust çekirdeği, Native SwiftUI arayüzü.",
+        cta_dmg: "macOS için İndir (.dmg)", cta_rel: "Sürümler & .zip",
+        hero_meta: "Apple Silicon · Sadece 926 KB · MIT Açık Kaynak",
+        g_ram: "Canlı Bellek", g_ssd: "İzole SSD", g_svc: "Aktif Servis",
+        feat_h: "Mac'iniz için tasarlandı.", feat_p: "Docker'ın izolasyon konforu, Apple Silicon'un gerçek hızı ve sıfır sanal makine maliyetiyle.",
+        b1_t: "Kullanılmadığında sıfır bellek", b1_d: "Auto-Sleep ile kullanılmayan projeler 15, 30 veya 60 dakika sonra otomatik kapanır. Arka planda bekleyen Linux sanal makinesi yok.",
+        b2_t: "docker-compose.yml İçe Aktarma", b2_d: "Mevcut projendeki docker-compose.yml dosyasını seç; LiteBox PHP sürümü, MySQL, PostgreSQL, Redis ve Mailpit'i çakışmasız portlarla aktarır.",
+        b3_t: "Proje Bazlı SSD İzolasyonu", b3_d: "Her projenin kendi MySQL/PostgreSQL datadir'ı, Redis dump.rdb'si ve php.ini dosyası ~/.litebox altında izole saklanır.",
+        b4_t: "Otomatik DB & .env", b4_d: "Veritabanı ilk açılışta otomatik oluşturulur. Tek tıkla .env kopyala veya doğrudan MySQL, psql, redis-cli terminalini aç.",
+        b5_t: "Native SwiftUI + Rust", b5_d: "Electron yok. 926 KB kurulum paketi, macOS Menü Çubuğu entegrasyonu, canlı Swift Charts bellek grafiği ve yerleşik CLI.",
+        cmp_h: "Rakamlar ortada.", cmp_p: "Apple Silicon Mac üzerinde ölçülen gerçek kaynak tüketimi.",
+        cmp_cap: "macOS üzerinde PHP + MySQL geliştirme ortamı karşılaştırması",
+        col_m: "Ölçüm", r_idle: "Boşta RAM", r_active: "PHP + MySQL aktif", r_size: "Kurulum boyutu", r_boot: "Başlatma süresi",
+        inst_h: "Saniyeler içinde başla.", inst_p: "macOS 14+ (.dmg) paketini indirip Uygulamalar klasörüne sürükleyin ya da kaynaktan tek komutla derleyin."
       },
       en: {
-        nav_compare: "Compare",
-        nav_features: "Features",
-        nav_install: "Install",
-        hero_pill: "macOS 14+ · Rust Core + Native SwiftUI · MIT Open Source",
-        hero_title: 'Run PHP, MySQL &amp; Redis with<br /><span class="grad">0 MB Idle RAM</span> — No Docker VM',
-        hero_lead: "Say goodbye to the 4 GB Linux VM running in the background on macOS. LiteBox pairs a tiny Rust engine with a Native SwiftUI Menu Bar app for per-project SSD-isolated stacks.",
-        cta_download: "Download for macOS (.dmg — Apple Silicon)",
-        cta_releases: "All Releases & .zip",
-        cta_github: "GitHub",
-        copy: "Copy",
-        copied: "Copied!",
-        stat_idle: "Idle RAM when stopped",
-        stat_active: "PHP 8.4 + MySQL 9.5 active RAM",
-        stat_boot: "Instant startup, zero VM boot",
-        stat_native: "Rust CLI + SwiftUI Menu Bar",
-        cmp_title: "Docker Desktop vs LiteBox",
-        cmp_sub: "Measured live RSS RAM on Apple Silicon macOS:",
-        cmp_caption: "Resource usage for a PHP + MySQL dev stack on macOS",
-        col_metric: "Metric",
-        row_idle: "Idle RAM (services stopped)",
-        row_active: "PHP + MySQL active RAM",
-        row_boot: "Startup time",
-        row_ui: "Desktop UI overhead",
-        row_iso: "Data isolation",
-        feat_title: "Why Developers Choose LiteBox",
-        feat_sub: "Docker-style per-project isolation with native macOS speed and zero VM overhead.",
-        f1_t: "Per-Project SSD Isolation",
-        f1_d: "Every project gets its own MySQL datadir, Redis dump.rdb, php.ini, and logs under ~/.litebox/projects.",
-        f2_t: "Ultra-Low-RAM MySQL Tuning",
-        f2_d: "Automatically disables performance_schema and mysqlx, and caps innodb_buffer_pool_size to save hundreds of MBs.",
-        f3_t: "Native SwiftUI + Menu Bar",
-        f3_d: "No Electron bloat. Monitor live RAM right in the macOS menu bar and start or stop projects in one click.",
-        f4_t: "Multi-Version PHP & Homebrew",
-        f4_d: "Auto-detects php and php@8.x versions and installs missing services like Redis directly from the app.",
-        f5_t: "Both GUI and Terminal CLI",
-        f5_d: "Use the built-in Rust CLI (up, down, status, logs) just like docker compose whenever you prefer the terminal.",
-        f6_t: "Graceful Shutdown",
-        f6_d: "Sends SIGTERM so MySQL and Redis flush cleanly to SSD before releasing 100% of their memory.",
-        inst_title: "Build & Run in 1 Minute",
-        inst_sub: "Requires macOS 14+, Homebrew, Rust, and Xcode Command Line Tools:"
+        nav_features: "Features", nav_compare: "Compare", nav_install: "Install", nav_dl: "Download",
+        eyebrow: "LiteBox 0.3 · Built for macOS 14+",
+        hero_title: "Zero VM.<br />Zero idle RAM.",
+        hero_sub: "Run PHP, MySQL, PostgreSQL, Redis, and Mailpit natively on your Mac without Docker Desktop or OrbStack. Rust core, Native SwiftUI app.",
+        cta_dmg: "Download for macOS (.dmg)", cta_rel: "Releases & .zip",
+        hero_meta: "Apple Silicon · Only 926 KB · MIT Open Source",
+        g_ram: "Live Memory", g_ssd: "Isolated SSD", g_svc: "Active Services",
+        feat_h: "Designed for your Mac.", feat_p: "Docker-style project isolation with true Apple Silicon speed and zero virtual machine overhead.",
+        b1_t: "Zero memory when idle", b1_d: "Auto-Sleep stops inactive projects after 15, 30, or 60 minutes. No background Linux VM ever sits around consuming RAM.",
+        b2_t: "1-Click docker-compose.yml Import", b2_d: "Pick any folder with docker-compose.yml — LiteBox configures PHP, MySQL, PostgreSQL, Redis, and Mailpit with conflict-free ports.",
+        b3_t: "Per-Project SSD Isolation", b3_d: "Every project keeps its own MySQL/PostgreSQL datadir, Redis dump.rdb, and php.ini cleanly isolated under ~/.litebox.",
+        b4_t: "Auto DB & .env", b4_d: "Databases are created automatically on first launch. Copy a ready-to-paste .env block or open MySQL, psql, or redis-cli in one click.",
+        b5_t: "Native SwiftUI + Rust", b5_d: "No Electron bloat. A 926 KB app with macOS Menu Bar controls, live Swift Charts memory graph, and a fast Rust CLI.",
+        cmp_h: "The numbers speak.", cmp_p: "Real RSS memory measured on Apple Silicon macOS.",
+        cmp_cap: "PHP + MySQL dev stack resource comparison on macOS",
+        col_m: "Metric", r_idle: "Idle RAM", r_active: "PHP + MySQL active", r_size: "Installer size", r_boot: "Startup time",
+        inst_h: "Up and running in seconds.", inst_p: "Download the macOS 14+ .dmg and drag LiteBox to Applications, or build from source in one command."
       }
     };
 
-    let currentLang = "tr";
-    const langBtn = document.getElementById("langToggle");
-
-    langBtn.addEventListener("click", () => {
-      currentLang = currentLang === "tr" ? "en" : "tr";
-      document.documentElement.lang = currentLang;
-      langBtn.textContent = currentLang === "tr" ? "EN" : "TR";
-      const dict = translations[currentLang];
+    let lang = "tr";
+    const btn = document.getElementById("langToggle");
+    btn.addEventListener("click", () => {
+      lang = lang === "tr" ? "en" : "tr";
+      document.documentElement.lang = lang;
+      btn.textContent = lang === "tr" ? "EN" : "TR";
+      const t = dict[lang];
       document.querySelectorAll("[data-i18n]").forEach((el) => {
-        const key = el.getAttribute("data-i18n");
-        if (dict[key]) {
-          if (key === "hero_title") el.innerHTML = dict[key];
-          else el.textContent = dict[key];
-        }
+        const k = el.getAttribute("data-i18n");
+        if (!t[k]) return;
+        if (k === "hero_title") el.innerHTML = t[k];
+        else el.textContent = t[k];
       });
-    });
-
-    document.getElementById("copyInstall").addEventListener("click", async () => {
-      const cmd = "git clone https://github.com/Andacbasaran/LiteBox.git && cd LiteBox && ./scripts/build-app.sh";
-      try {
-        await navigator.clipboard.writeText(cmd);
-        const lbl = document.getElementById("copyLabel");
-        lbl.textContent = translations[currentLang].copied;
-        setTimeout(() => { lbl.textContent = translations[currentLang].copy; }, 1800);
-      } catch {}
     });
   </script>
 </body>

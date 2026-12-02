@@ -7,6 +7,13 @@ enum SidebarSelection: Hashable {
     case runtimes
 }
 
+struct RamSample: Identifiable {
+    let id = UUID()
+    let date: Date
+    let litebox: Double
+    let vm: Double
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var globalStatus: GlobalStatus = .empty
@@ -20,6 +27,7 @@ final class AppState: ObservableObject {
     @Published var toastMessage: String?
     @Published var showingNewProjectSheet: Bool = false
     @Published var editingProject: ProjectConfig?
+    @Published var ramHistory: [RamSample] = []
 
     private var pollTask: Task<Void, Never>?
     private var tickCounter: Int = 0
@@ -76,6 +84,14 @@ final class AppState: ObservableObject {
         do {
             let status = try await CoreBridge.shared.run(["status"], as: GlobalStatus.self)
             self.globalStatus = status
+            ramHistory.append(RamSample(
+                date: Date(),
+                litebox: status.total_ram_mb,
+                vm: status.host_vm.running ? status.host_vm.rss_mb : 0
+            ))
+            if ramHistory.count > 60 {
+                ramHistory.removeFirst(ramHistory.count - 60)
+            }
             if case .project(let pid) = selection,
                !status.projects.contains(where: { $0.id == pid }) {
                 selection = status.projects.first.map { .project($0.id) } ?? .runtimes

@@ -52,17 +52,22 @@ struct NewProjectSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(existing == nil ? "Yeni LiteBox Projesi" : "Projeyi Düzenle: \(existing?.name ?? "")")
-                    .font(.title3.bold())
+                IconTile(symbol: existing == nil ? "plus" : "slider.horizontal.3", tint: .green, size: 32)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(existing == nil ? "Yeni Proje" : "Projeyi Düzenle")
+                        .font(.headline)
+                    Text(existing == nil ? "Servisleri seçin; LiteBox gerisini halleder." : (existing?.name ?? ""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 if existing == nil {
                     Button {
                         dismiss()
                         appState.importDockerCompose()
                     } label: {
-                        Label("docker-compose.yml İçe Aktar", systemImage: "square.and.arrow.down")
+                        Label("docker-compose İçe Aktar…", systemImage: "square.and.arrow.down")
                     }
-                    .controlSize(.small)
                 }
             }
             .padding(16)

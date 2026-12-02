@@ -5,25 +5,54 @@ struct LiteBoxApp: App {
     @StateObject private var appState = AppState()
 
     var body: some Scene {
-        WindowGroup("LiteBox", id: "main") {
+        Window("LiteBox", id: "main") {
             ContentView()
                 .environmentObject(appState)
-                .frame(minWidth: 880, minHeight: 580)
+                .frame(minWidth: 900, minHeight: 600)
         }
-        .windowStyle(.titleBar)
-        .defaultSize(width: 1020, height: 660)
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1100, height: 720)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("Yeni Proje…") {
+                    appState.showingNewProjectSheet = true
+                }
+                .keyboardShortcut("n")
+
+                Button("docker-compose.yml İçe Aktar…") {
+                    appState.importDockerCompose()
+                }
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            }
+            CommandMenu("Projeler") {
+                Button("Yenile") {
+                    Task { await appState.refreshAll() }
+                }
+                .keyboardShortcut("r")
+
+                Divider()
+
+                Button("Tüm Servisleri Durdur") {
+                    Task { await appState.stopAll() }
+                }
+                .keyboardShortcut(".", modifiers: [.command, .shift])
+            }
+        }
 
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(appState)
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: appState.globalStatus.running_projects > 0 ? "shippingbox.fill" : "shippingbox")
-                if appState.globalStatus.total_ram_mb > 0 {
-                    Text(String(format: "%.0f MB", appState.globalStatus.total_ram_mb))
-                }
+            Image(systemName: appState.globalStatus.running_projects > 0 ? "shippingbox.fill" : "shippingbox")
+            if appState.globalStatus.total_ram_mb > 0 {
+                Text(formatMB(appState.globalStatus.total_ram_mb))
             }
         }
         .menuBarExtraStyle(.window)
+
+        Settings {
+            SettingsView()
+                .environmentObject(appState)
+        }
     }
 }

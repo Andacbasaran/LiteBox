@@ -2,6 +2,13 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.3.0] - 2026-12-02
+
+### Changed
+- **Apple macOS HIG Redesign:** Unified toolbar, System Settings–style grouped forms, rounded SF Symbol icon tiles, native macOS circular `Gauge` metrics, live `Charts` memory timeline, HUD toast banners, and native `Settings` (`⌘,`) window with Launch at Login (`SMAppService`).
+- **Custom macOS App Icon:** Added squircle emerald + isometric cube `AppIcon.icns` following the macOS icon grid.
+- **Apple-style Bilingual Website:** Adaptive light & dark mode (`color-scheme: light dark`), frosted-glass sticky navigation, interactive macOS window showcase, Bento Grid feature cards, and Docker Desktop / OrbStack / LiteBox comparison table.
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

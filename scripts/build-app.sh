@@ -19,6 +19,9 @@ cp "$ROOT_DIR/macos/.build/release/LiteBoxApp" "$APP_DIR/Contents/MacOS/LiteBoxA
 cp "$ROOT_DIR/core/target/release/litebox" "$APP_DIR/Contents/Resources/litebox"
 chmod +x "$APP_DIR/Contents/MacOS/LiteBoxApp" "$APP_DIR/Contents/Resources/litebox"
 
+"$ROOT_DIR/scripts/make-icon.sh"
+cp "$ROOT_DIR/macos/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -39,9 +42,15 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.2.0</string>
+    <string>0.3.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 Andaç Başaran. MIT License.</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
