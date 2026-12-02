@@ -2,6 +2,11 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.5.0] - 2026-12-02
+
+### Added
+- **Live Docker Desktop & OrbStack Migration (`scan-docker` / `migrate-docker`):** Scans all running containers from Docker or OrbStack, detects host paths, PHP/MySQL/PostgreSQL/Redis/Mailpit services and ports (auto-remapping privileged `<1024` ports), optionally dumps & imports live MySQL/PostgreSQL databases (`mysqldump`/`pg_dump`), gracefully quits Docker Desktop / OrbStack to free RAM & ports, and launches everything natively in LiteBox.
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

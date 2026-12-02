@@ -1,6 +1,7 @@
 mod compose;
 mod config;
 mod detect;
+mod docker_import;
 mod metrics;
 mod services;
 
@@ -46,6 +47,27 @@ enum Commands {
     ImportCompose {
         /// Path to project directory or docker-compose.yml file
         path: String,
+    },
+
+    /// Scan running Docker Desktop / OrbStack containers for 1-click migration
+    ScanDocker {
+        #[arg(long, default_value_t = false)]
+        all: bool,
+    },
+
+    /// Migrate selected Docker / OrbStack containers into LiteBox and optionally quit Docker/OrbStack
+    MigrateDocker {
+        /// Comma-separated candidate IDs (empty = migrate all compatible)
+        #[arg(long, default_value = "")]
+        ids: String,
+        #[arg(long, default_value_t = false)]
+        all: bool,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        migrate_db: bool,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        stop_vm: bool,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        start_after: bool,
     },
 
     /// Register or update a project
@@ -211,6 +233,61 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", serde_json::to_string(&saved)?);
             } else {
                 println!("Imported '{}' from docker-compose ({})", saved.name, saved.id);
+            }
+        }
+        Commands::ScanDocker { all } => {
+            let report = docker_import::scan_docker(all)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!(
+                    "Docker CLI: {} | Runtime: {} ({:.1} MB)",
+                    if report.docker_available { "ready" } else { "unavailable" },
+                    if report.runtime_name.is_empty() { "none" } else { &report.runtime_name },
+                    report.runtime_ram_mb
+                );
+                for c in &report.candidates {
+                    let svcs: Vec<String> = c
+                        .containers
+                        .iter()
+                        .map(|x| format!("{}:{}", x.service_kind, x.host_port.unwrap_or(0)))
+                        .collect();
+                    println!("  [{}] {} -> {} ({})", c.id, c.name, svcs.join(", "), c.config.path);
+                }
+                if !report.skipped.is_empty() {
+                    println!("Skipped:");
+                    for s in &report.skipped {
+                        println!("  - {} ({}): {}", s.name, s.image, s.reason);
+                    }
+                }
+            }
+        }
+        Commands::MigrateDocker {
+            ids,
+            all,
+            migrate_db,
+            stop_vm,
+            start_after,
+        } => {
+            let selected: Vec<String> = ids
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let res = docker_import::migrate_from_docker(&selected, all, migrate_db, stop_vm, start_after)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&res)?);
+            } else {
+                println!(
+                    "Migrated {} project(s), started {}, DB imported: {}, stopped VM: {}",
+                    res.migrated_ids.len(),
+                    res.started_ids.len(),
+                    res.db_imported.len(),
+                    res.stopped_vm
+                );
+                for w in &res.warnings {
+                    println!("  Warning: {}", w);
+                }
             }
         }
         Commands::Status { project } => {

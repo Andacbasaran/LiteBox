@@ -130,3 +130,46 @@ struct ErrorEnvelope: Codable, Sendable {
     var ok: Bool?
     var error: String?
 }
+
+struct DockerContainerRef: Codable, Sendable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var image: String
+    var service_kind: String
+    var running: Bool
+    var host_port: Int?
+    var db_name: String?
+}
+
+struct DockerMigrationCandidate: Codable, Sendable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var config: ProjectConfig
+    var containers: [DockerContainerRef]
+    var has_live_db: Bool
+    var notes: [String]
+}
+
+struct SkippedContainer: Codable, Sendable, Identifiable, Hashable {
+    var id: String { "\(name)-\(image)" }
+    var name: String
+    var image: String
+    var reason: String
+}
+
+struct DockerScanReport: Codable, Sendable {
+    var docker_available: Bool
+    var runtime_name: String
+    var runtime_ram_mb: Double
+    var candidates: [DockerMigrationCandidate]
+    var skipped: [SkippedContainer]
+}
+
+struct DockerMigrationResult: Codable, Sendable {
+    var ok: Bool
+    var migrated_ids: [String]
+    var db_imported: [String]
+    var stopped_vm: Bool
+    var started_ids: [String]
+    var warnings: [String]
+}

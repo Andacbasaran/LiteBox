@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
     @Published var errorMessage: String?
     @Published var toastMessage: String?
     @Published var showingNewProjectSheet: Bool = false
+    @Published var showingDockerImportSheet: Bool = false
     @Published var editingProject: ProjectConfig?
     @Published var ramHistory: [RamSample] = []
     @AppStorage("autoSleepEnabled") var autoSleepEnabled: Bool = false
@@ -152,6 +153,41 @@ final class AppState: ObservableObject {
             await self.refreshStatus()
             self.showToast("Tüm LiteBox servisleri durduruldu")
         }
+    }
+
+    func scanDocker(includeStopped: Bool = false) async throws -> DockerScanReport {
+        var args = ["scan-docker"]
+        if includeStopped { args.append("--all") }
+        return try await CoreBridge.shared.run(args, as: DockerScanReport.self)
+    }
+
+    func migrateFromDocker(
+        ids: [String],
+        includeStopped: Bool,
+        migrateDb: Bool,
+        stopVm: Bool,
+        startAfter: Bool
+    ) async -> DockerMigrationResult? {
+        var result: DockerMigrationResult?
+        await performAction("Docker / OrbStack projeleri aktarılıyor…") {
+            var args = [
+                "migrate-docker",
+                "--ids", ids.joined(separator: ","),
+                "--migrate-db", migrateDb ? "true" : "false",
+                "--stop-vm", stopVm ? "true" : "false",
+                "--start-after", startAfter ? "true" : "false"
+            ]
+            if includeStopped { args.append("--all") }
+            let res = try await CoreBridge.shared.run(args, as: DockerMigrationResult.self)
+            result = res
+            await self.refreshStatus()
+            if let first = res.migrated_ids.first {
+                self.selection = .project(first)
+            }
+            let suffix = res.stopped_vm ? " · VM kapatıldı" : ""
+            self.showToast("\(res.migrated_ids.count) proje aktarıldı\(suffix)")
+        }
+        return result
     }
 
     func importDockerCompose() {

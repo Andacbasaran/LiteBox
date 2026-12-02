@@ -27,6 +27,11 @@ struct LiteBoxApp: App {
                 }
                 .keyboardShortcut("n")
 
+                Button("Docker / OrbStack'tan Aktar…") {
+                    appState.showingDockerImportSheet = true
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 Button("docker-compose.yml İçe Aktar…") {
                     appState.importDockerCompose()
                 }

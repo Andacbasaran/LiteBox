@@ -18,8 +18,8 @@ struct RuntimesView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button("İçe Aktar…") {
-                            appState.importDockerCompose()
+                        Button("Aktar ve Kapat…") {
+                            appState.showingDockerImportSheet = true
                         }
                         .buttonStyle(.borderedProminent)
                     }

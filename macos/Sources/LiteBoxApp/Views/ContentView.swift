@@ -14,6 +14,10 @@ struct ContentView: View {
             NewProjectSheet(existing: nil)
                 .environmentObject(appState)
         }
+        .sheet(isPresented: $appState.showingDockerImportSheet) {
+            DockerImportSheet()
+                .environmentObject(appState)
+        }
         .sheet(item: $appState.editingProject) { proj in
             NewProjectSheet(existing: proj)
                 .environmentObject(appState)
@@ -149,13 +153,16 @@ struct SidebarView: View {
                     Button("Yeni Proje…", systemImage: "plus") {
                         appState.showingNewProjectSheet = true
                     }
+                    Button("Docker / OrbStack'tan Aktar…", systemImage: "arrow.triangle.2.circlepath.circle") {
+                        appState.showingDockerImportSheet = true
+                    }
                     Button("docker-compose.yml İçe Aktar…", systemImage: "square.and.arrow.down") {
                         appState.importDockerCompose()
                     }
                 } label: {
                     Label("Ekle", systemImage: "plus")
                 }
-                .help("Proje ekle")
+                .help("Proje ekle veya içe aktar")
             }
         }
     }
@@ -243,10 +250,10 @@ struct WelcomeView: View {
                 .controlSize(.large)
 
                 Button {
-                    appState.importDockerCompose()
+                    appState.showingDockerImportSheet = true
                 } label: {
-                    Label("docker-compose İçe Aktar", systemImage: "square.and.arrow.down")
-                        .frame(minWidth: 140)
+                    Label("Docker / OrbStack'tan Aktar", systemImage: "arrow.triangle.2.circlepath.circle")
+                        .frame(minWidth: 160)
                 }
                 .controlSize(.large)
             }
