@@ -625,7 +625,7 @@
       </p>
       <div class="cta-row">
         <button class="btn btn-primary" id="copyBrewBtn" type="button">
-          <code style="font-family:var(--mono); font-size:0.84rem;">brew install --cask --no-quarantine andacbasaran/tap/litebox</code>
+          <code style="font-family:var(--mono); font-size:0.84rem;">brew install --cask andacbasaran/tap/litebox</code>
           <span id="copyBrewLabel" style="opacity:0.85; font-size:0.78rem;" data-i18n="copy">Kopyala</span>
         </button>
         <a class="btn btn-secondary" href="/download/dmg" data-i18n="cta_dmg">.dmg İndir</a>
@@ -834,7 +834,7 @@
         </div>
         <div>
           <pre><code># Önerilen: Homebrew ile tek komut (App + CLI)
-brew install --cask --no-quarantine andacbasaran/tap/litebox
+brew install --cask andacbasaran/tap/litebox
 
 # Güncellemek için:
 brew upgrade --cask litebox</code></pre>
@@ -909,7 +909,7 @@ brew upgrade --cask litebox</code></pre>
     const copyBrewLabel = document.getElementById("copyBrewLabel");
     copyBrewBtn?.addEventListener("click", async () => {
       try {
-        await navigator.clipboard.writeText("brew install --cask --no-quarantine andacbasaran/tap/litebox");
+        await navigator.clipboard.writeText("brew install --cask andacbasaran/tap/litebox");
         copyBrewLabel.textContent = lang === "tr" ? "Kopyalandı!" : "Copied!";
         setTimeout(() => { copyBrewLabel.textContent = lang === "tr" ? "Kopyala" : "Copy"; }, 1800);
       } catch {}

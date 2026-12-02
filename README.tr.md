@@ -37,7 +37,7 @@ macOS'ta Docker Desktop arka planda sürekli çalışan bir Linux sanal makinesi
 ### Homebrew ile Kurulum (Önerilen)
 
 ```bash
-brew install --cask --no-quarantine andacbasaran/tap/litebox
+brew install --cask andacbasaran/tap/litebox
 ```
 
 Bu tek komut hem **`LiteBox.app`** uygulamasını (`/Applications`) hem de terminaldeki **`litebox`** CLI aracını Gatekeeper uyarısı olmadan kurar.

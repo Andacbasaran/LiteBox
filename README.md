@@ -37,7 +37,7 @@ On macOS, Docker Desktop runs a persistent Linux virtual machine that routinely 
 ### Install via Homebrew (Recommended)
 
 ```bash
-brew install --cask --no-quarantine andacbasaran/tap/litebox
+brew install --cask andacbasaran/tap/litebox
 ```
 
 This installs both **`LiteBox.app`** (in `/Applications`) and the **`litebox`** CLI in your `PATH`, with no macOS Gatekeeper warning.
