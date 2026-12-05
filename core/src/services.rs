@@ -196,6 +196,95 @@ fn ensure_php_writable_paths(project_root: &Path) {
     }
 }
 
+pub const PORT80_PLIST: &str = "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist";
+const PORT80_HELPER_BIN: &str = "/usr/local/libexec/litebox-proxy";
+
+pub fn is_port80_helper_installed() -> bool {
+    Path::new(PORT80_PLIST).exists()
+}
+
+pub fn install_port80_helper() -> Result<()> {
+    let self_bin = std::env::current_exe().context("Could not locate litebox binary")?;
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.abasaran.litebox.port80</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{0}</string>
+        <string>proxy</string>
+        <string>--listen</string>
+        <string>0.0.0.0:80</string>
+        <string>--target</string>
+        <string>127.0.0.1:18080</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+</dict>
+</plist>
+"#,
+        PORT80_HELPER_BIN
+    );
+    let tmp_plist = litebox_home()?.join("com.abasaran.litebox.port80.plist");
+    fs::write(&tmp_plist, plist)?;
+
+    let sh_cmd = format!(
+        "mkdir -p /usr/local/libexec && cp '{}' '{}' && chmod 755 '{}' && cp '{}' '{}' && chown root:wheel '{}' && chmod 644 '{}' && (launchctl bootout system/com.abasaran.litebox.port80 2>/dev/null || true) && launchctl bootstrap system '{}'",
+        self_bin.display().to_string().replace('\'', "'\\''"),
+        PORT80_HELPER_BIN,
+        PORT80_HELPER_BIN,
+        tmp_plist.display().to_string().replace('\'', "'\\''"),
+        PORT80_PLIST,
+        PORT80_PLIST,
+        PORT80_PLIST,
+        PORT80_PLIST,
+    );
+    let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let osa = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            &format!("do shell script \"{}\" with administrator privileges", escaped),
+        ])
+        .output()
+        .context("Port 80 şifresiz köprüsü kurulamadı")?;
+    let _ = fs::remove_file(&tmp_plist);
+    if !osa.status.success() {
+        bail!(
+            "Port 80 şifresiz köprüsü kurulamadı: {}",
+            String::from_utf8_lossy(&osa.stderr)
+        );
+    }
+    thread::sleep(Duration::from_millis(300));
+    Ok(())
+}
+
+pub fn uninstall_port80_helper() -> Result<()> {
+    let sh_cmd = format!(
+        "(launchctl bootout system/com.abasaran.litebox.port80 2>/dev/null || true) && rm -f '{}' '{}'",
+        PORT80_PLIST, PORT80_HELPER_BIN
+    );
+    let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let osa = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            &format!("do shell script \"{}\" with administrator privileges", escaped),
+        ])
+        .output()
+        .context("Port 80 şifresiz köprüsü kaldırılamadı")?;
+    if !osa.status.success() {
+        bail!(
+            "Port 80 şifresiz köprüsü kaldırılamadı: {}",
+            String::from_utf8_lossy(&osa.stderr)
+        );
+    }
+    Ok(())
+}
+
 pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "php");
@@ -205,7 +294,9 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
         }
     }
 
-    if is_port_busy(project.php.port) {
+    let using_port80_daemon = project.php.port == 80 && is_port80_helper_installed();
+    let check_port = if using_port80_daemon { 18080 } else { project.php.port };
+    if is_port_busy(check_port) {
         bail!(
             "Port {} is already in use. Change PHP port in project settings or stop the conflicting process.",
             project.php.port
@@ -308,40 +399,47 @@ require $docroot . '/index.php';
     verify_started(pid, &lfile, 350, "PHP")?;
 
     if needs_proxy {
-        let self_bin = std::env::current_exe().context("Could not locate litebox binary")?;
-        let listen_addr = format!("0.0.0.0:{}", project.php.port);
-        let proxy_log = log_file(&dirs.logs_dir, "php_proxy");
-        let sh_cmd = format!(
-            "'{}' proxy --listen '{}' --target '{}' >> '{}' 2>&1 </dev/null & echo $!",
-            self_bin.display().to_string().replace('\'', "'\\''"),
-            listen_addr,
-            addr,
-            proxy_log.display().to_string().replace('\'', "'\\''"),
-        );
-        let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
-        let osa = Command::new("/usr/bin/osascript")
-            .args([
-                "-e",
-                &format!("do shell script \"{}\" with administrator privileges", escaped),
-            ])
-            .output()
-            .context("Failed to request administrator privileges for privileged port proxy")?;
-        if !osa.status.success() {
-            let _ = stop_service(&project.id, "php");
-            bail!(
-                "Port {} için yönetici izni alınamadı: {}",
-                project.php.port,
-                String::from_utf8_lossy(&osa.stderr)
+        if project.php.port == 80 {
+            if !is_port80_helper_installed() {
+                // One-time LaunchDaemon setup: asks macOS admin password ONCE ever, never again on start/stop/restart!
+                install_port80_helper()?;
+            }
+        } else {
+            let self_bin = std::env::current_exe().context("Could not locate litebox binary")?;
+            let listen_addr = format!("0.0.0.0:{}", project.php.port);
+            let proxy_log = log_file(&dirs.logs_dir, "php_proxy");
+            let sh_cmd = format!(
+                "'{}' proxy --listen '{}' --target '{}' >> '{}' 2>&1 </dev/null & echo $!",
+                self_bin.display().to_string().replace('\'', "'\\''"),
+                listen_addr,
+                addr,
+                proxy_log.display().to_string().replace('\'', "'\\''"),
             );
-        }
-        if let Some(proxy_pid) = String::from_utf8_lossy(&osa.stdout)
-            .trim()
-            .lines()
-            .last()
-            .and_then(|s| s.trim().parse::<u32>().ok())
-        {
-            let proxy_pfile = pid_file(&dirs.pids_dir, "php_proxy");
-            fs::write(&proxy_pfile, proxy_pid.to_string())?;
+            let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+            let osa = Command::new("/usr/bin/osascript")
+                .args([
+                    "-e",
+                    &format!("do shell script \"{}\" with administrator privileges", escaped),
+                ])
+                .output()
+                .context("Failed to request administrator privileges for privileged port proxy")?;
+            if !osa.status.success() {
+                let _ = stop_service(&project.id, "php");
+                bail!(
+                    "Port {} için yönetici izni alınamadı: {}",
+                    project.php.port,
+                    String::from_utf8_lossy(&osa.stderr)
+                );
+            }
+            if let Some(proxy_pid) = String::from_utf8_lossy(&osa.stdout)
+                .trim()
+                .lines()
+                .last()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+            {
+                let proxy_pfile = pid_file(&dirs.pids_dir, "php_proxy");
+                fs::write(&proxy_pfile, proxy_pid.to_string())?;
+            }
         }
     }
 
@@ -987,7 +1085,13 @@ pub fn project_status_with_snapshot(
             port: project.php.port,
             memory_limit: project.php.memory_limit.clone(),
             endpoint: format!("http://127.0.0.1:{}", project.php.port),
-            port_conflict: project.php.enabled && !php_metrics.running && is_port_busy(project.php.port),
+            port_conflict: project.php.enabled
+                && !php_metrics.running
+                && is_port_busy(if project.php.port == 80 && is_port80_helper_installed() {
+                    18080
+                } else {
+                    project.php.port
+                }),
             metrics: php_metrics,
         },
         ServiceStatus {

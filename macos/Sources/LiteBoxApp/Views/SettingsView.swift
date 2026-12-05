@@ -19,6 +19,9 @@ struct GeneralSettingsView: View {
     @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
+    @State private var port80Busy = false
+    @State private var port80Error: String?
 
     var body: some View {
         Form {
@@ -46,6 +49,35 @@ struct GeneralSettingsView: View {
                 }
             } footer: {
                 Text("LiteBox menü çubuğunda bekler; projeler siz başlatana kadar bellek kullanmaz.")
+            }
+
+            Section {
+                Toggle("Port 80 şifresiz mod (tek seferlik kurulum)", isOn: Binding(
+                    get: { port80HelperEnabled },
+                    set: { enable in
+                        port80Busy = true
+                        port80Error = nil
+                        Task {
+                            do {
+                                _ = try await CoreBridge.shared.runRaw(["port80-helper", enable ? "install" : "uninstall"])
+                                port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
+                            } catch {
+                                port80Error = error.localizedDescription
+                            }
+                            port80Busy = false
+                        }
+                    }
+                ))
+                .disabled(port80Busy)
+                if let port80Error {
+                    Text(port80Error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Port 80")
+            } footer: {
+                Text("Etkinleştirildiğinde tek seferlik yönetici izniyle hafif bir sistem köprüsü kurar; port 80 projelerini başlatıp durdururken bir daha şifre istemez.")
             }
 
             Section {

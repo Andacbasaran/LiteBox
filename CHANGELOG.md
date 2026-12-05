@@ -2,6 +2,11 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.3] - 2026-12-05
+
+### Added
+- **Passwordless Port 80 Mode (`com.abasaran.litebox.port80`):** Installs a tiny one-time macOS LaunchDaemon bridge (`/usr/local/libexec/litebox-proxy`) on first Port 80 launch (or via Settings `⌘,` / `litebox port80-helper install`). After that single approval, starting, stopping, and restarting Port 80 projects never prompts for your macOS password again.
+
 ## [0.6.2] - 2026-12-05
 
 ### Added

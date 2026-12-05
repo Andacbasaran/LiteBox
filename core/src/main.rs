@@ -202,6 +202,12 @@ enum Commands {
     /// Automatically resolve conflicting ports for stopped services in a project
     FixPorts { project: String },
 
+    /// Manage one-time macOS LaunchDaemon for passwordless Port 80
+    Port80Helper {
+        /// Action: status, install, or uninstall
+        action: String,
+    },
+
     /// Internal lightweight TCP forwarder for privileged ports (< 1024)
     #[command(hide = true)]
     Proxy {
@@ -598,6 +604,35 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", serde_json::to_string(&saved)?);
             } else {
                 println!("Updated ports for '{}'", saved.name);
+            }
+        }
+        Commands::Port80Helper { action } => {
+            match action.as_str() {
+                "status" => {
+                    let installed = services::is_port80_helper_installed();
+                    if cli.json {
+                        println!("{}", json!({ "ok": true, "installed": installed }));
+                    } else {
+                        println!("Port 80 helper: {}", if installed { "installed" } else { "not installed" });
+                    }
+                }
+                "install" => {
+                    services::install_port80_helper()?;
+                    if cli.json {
+                        println!("{}", json!({ "ok": true, "installed": true }));
+                    } else {
+                        println!("Installed passwordless Port 80 helper.");
+                    }
+                }
+                "uninstall" => {
+                    services::uninstall_port80_helper()?;
+                    if cli.json {
+                        println!("{}", json!({ "ok": true, "installed": false }));
+                    } else {
+                        println!("Removed passwordless Port 80 helper.");
+                    }
+                }
+                other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
             }
         }
         Commands::Proxy { listen, target } => {

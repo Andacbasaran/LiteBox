@@ -1,6 +1,6 @@
 [package]
 name = "litebox"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2021"
 description = "Ultra-lightweight native macOS Docker alternative for PHP, MySQL, PostgreSQL, Redis, and Mailpit"
 
