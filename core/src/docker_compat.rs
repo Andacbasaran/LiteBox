@@ -1,8 +1,8 @@
 use crate::compose;
 use crate::config::{
     add_or_update_project, collect_registered_ports, ensure_project_dirs, find_free_port,
-    litebox_home, load_registry, project_dirs_readonly, slugify, MailpitConfig, MysqlConfig,
-    PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig,
+    litebox_home, load_registry, project_dirs_readonly, remove_project, slugify, MailpitConfig,
+    MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig,
 };
 use crate::detect::{
     detect_all, find_mysql_client, find_mysqldump, find_postgres_bin_dir, homebrew_prefix,
@@ -757,13 +757,324 @@ fn handle_compose(args: &[String]) -> Result<i32> {
             let cmd_args = &rest[j + 1..];
             exec_in_service(&proj, svc, &extra_env, workdir.as_deref(), cmd_args)
         }
+        "config" => {
+            let proj = find_or_auto_register_project(
+                project_override.as_deref(),
+                file_override.as_deref(),
+                dir_override.as_deref(),
+            )?;
+            println!("{}", serde_json::to_string_pretty(&proj)?);
+            Ok(0)
+        }
+        "rm" => {
+            let proj = find_or_auto_register_project(
+                project_override.as_deref(),
+                file_override.as_deref(),
+                dir_override.as_deref(),
+            )?;
+            let _ = services::stop_project(&proj);
+            let delete_data = rest.iter().any(|a| a == "-v" || a == "--volumes");
+            remove_project(&proj.id, delete_data)?;
+            println!(" ✔ Removed project {}", proj.id);
+            Ok(0)
+        }
         other => {
             bail!(
-                "docker compose '{}' is not supported by LiteBox Native Engine. Supported: up, down, start, stop, restart, ps, logs, exec, run, build, pull.",
+                "docker compose '{}' is not supported by LiteBox Native Engine. Supported: up, down, start, stop, restart, ps, logs, exec, run, rm, config, build, pull.",
                 other
             )
         }
     }
+}
+
+#[derive(Debug, Default)]
+struct ParsedDockerRun {
+    detached: bool,
+    remove_after: bool,
+    name: Option<String>,
+    ports: Vec<(u16, u16)>, // (host_port, container_port)
+    volumes: Vec<(String, String)>, // (host_path, container_path)
+    env: HashMap<String, String>,
+    workdir: Option<String>,
+    image: String,
+    cmd: Vec<String>,
+}
+
+fn parse_port_pair(spec: &str) -> Option<(u16, u16)> {
+    let clean = spec.split('/').next().unwrap_or(spec);
+    let parts: Vec<&str> = clean.split(':').collect();
+    match parts.len() {
+        1 => {
+            let p = parts[0].parse::<u16>().ok()?;
+            Some((p, p))
+        }
+        2 => Some((parts[0].parse().ok()?, parts[1].parse().ok()?)),
+        3 => Some((parts[1].parse().ok()?, parts[2].parse().ok()?)),
+        _ => None,
+    }
+}
+
+fn parse_docker_run_args(args: &[String]) -> Result<ParsedDockerRun> {
+    let mut out = ParsedDockerRun::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "-d" | "--detach" => out.detached = true,
+            "--rm" => out.remove_after = true,
+            "-i" | "-t" | "-it" | "-ti" | "--interactive" | "--tty" | "--init" => {}
+            "--name" if i + 1 < args.len() => {
+                out.name = Some(args[i + 1].clone());
+                i += 1;
+            }
+            s if s.starts_with("--name=") => {
+                out.name = Some(s.trim_start_matches("--name=").to_string());
+            }
+            "-p" | "--publish" if i + 1 < args.len() => {
+                if let Some(pair) = parse_port_pair(&args[i + 1]) {
+                    out.ports.push(pair);
+                }
+                i += 1;
+            }
+            "-v" | "--volume" if i + 1 < args.len() => {
+                if let Some((h, c)) = args[i + 1].split_once(':') {
+                    let c_clean = c.split(':').next().unwrap_or(c);
+                    out.volumes.push((h.to_string(), c_clean.to_string()));
+                }
+                i += 1;
+            }
+            "-e" | "--env" if i + 1 < args.len() => {
+                if let Some((k, v)) = args[i + 1].split_once('=') {
+                    out.env.insert(k.to_string(), v.to_string());
+                }
+                i += 1;
+            }
+            "-w" | "--workdir" if i + 1 < args.len() => {
+                out.workdir = Some(args[i + 1].clone());
+                i += 1;
+            }
+            "--network" | "--restart" | "--platform" | "--user" | "-u" | "--entrypoint"
+            | "--hostname" | "-h" | "--memory" | "-m" | "--cpus" | "--env-file"
+                if i + 1 < args.len() =>
+            {
+                i += 1;
+            }
+            s if s.starts_with('-') => {}
+            _ => {
+                out.image = a.to_string();
+                if i + 1 < args.len() {
+                    out.cmd = args[i + 1..].to_vec();
+                }
+                break;
+            }
+        }
+        i += 1;
+    }
+    if out.image.is_empty() {
+        bail!("Usage: docker run [OPTIONS] IMAGE [COMMAND] [ARG...]");
+    }
+    Ok(out)
+}
+
+fn handle_docker_run(args: &[String]) -> Result<i32> {
+    let parsed = parse_docker_run_args(args)?;
+    let img = parsed.image.to_ascii_lowercase();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let mount_host_dir = parsed
+        .volumes
+        .first()
+        .map(|(h, _)| {
+            if h == "." {
+                cwd.clone()
+            } else {
+                PathBuf::from(h)
+            }
+        })
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| cwd.clone());
+
+    // 1. One-shot CLI tool containers (composer, node, npm, python, php-cli, etc.)
+    if !parsed.detached && !parsed.cmd.is_empty() {
+        let prefix = homebrew_prefix();
+        let path_env = format!(
+            "{}/bin:{}/sbin:/usr/local/bin:{}",
+            prefix.display(),
+            prefix.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let status = Command::new(&parsed.cmd[0])
+            .args(&parsed.cmd[1..])
+            .current_dir(&mount_host_dir)
+            .env("PATH", path_env)
+            .envs(&parsed.env)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()
+            .with_context(|| {
+                format!(
+                    "Failed to run '{}' natively for image '{}'",
+                    parsed.cmd[0], parsed.image
+                )
+            })?;
+        return Ok(status.code().unwrap_or(1));
+    }
+
+    // 2. Native persistent service containers (mysql, postgres, redis, mailpit, phpmyadmin, php)
+    let reg = load_registry().unwrap_or_default();
+    let reserved = collect_registered_ports(&reg, None);
+    let base_name = parsed
+        .name
+        .clone()
+        .unwrap_or_else(|| {
+            img.split('/')
+                .next_back()
+                .unwrap_or("app")
+                .split(':')
+                .next()
+                .unwrap_or("app")
+                .to_string()
+        });
+    let proj_id = slugify(&base_name);
+
+    let mut php = PhpConfig {
+        enabled: false,
+        ..PhpConfig::default()
+    };
+    let mut mysql = MysqlConfig {
+        enabled: false,
+        ..MysqlConfig::default()
+    };
+    let mut postgres = PostgresConfig::default();
+    let mut redis = RedisConfig::default();
+    let mut mailpit = MailpitConfig::default();
+    let mut phpmyadmin = PhpMyAdminConfig::default();
+
+    let first_port = parsed.ports.first().map(|(h, _)| *h);
+    let mut matched_service = None;
+
+    if img.contains("mysql") || img.contains("mariadb") {
+        mysql.enabled = true;
+        mysql.port = first_port.unwrap_or_else(|| find_free_port(3306, &reserved));
+        if let Some(db) = parsed
+            .env
+            .get("MYSQL_DATABASE")
+            .or_else(|| parsed.env.get("MARIADB_DATABASE"))
+        {
+            if !db.is_empty() {
+                mysql.database = db.clone();
+            }
+        }
+        matched_service = Some("mysql");
+    } else if img.contains("postgres") {
+        postgres.enabled = true;
+        postgres.port = first_port.unwrap_or_else(|| find_free_port(5432, &reserved));
+        if let Some(db) = parsed.env.get("POSTGRES_DB") {
+            if !db.is_empty() {
+                postgres.database = db.clone();
+            }
+        }
+        if let Some(u) = parsed.env.get("POSTGRES_USER") {
+            if !u.is_empty() {
+                postgres.user = u.clone();
+            }
+        }
+        matched_service = Some("postgres");
+    } else if img.contains("redis") || img.contains("valkey") {
+        redis.enabled = true;
+        redis.port = first_port.unwrap_or_else(|| find_free_port(6379, &reserved));
+        matched_service = Some("redis");
+    } else if img.contains("mailpit") || img.contains("mailhog") {
+        mailpit.enabled = true;
+        mailpit.smtp_port = parsed
+            .ports
+            .iter()
+            .find(|(_, c)| *c == 1025)
+            .map(|(h, _)| *h)
+            .unwrap_or_else(|| find_free_port(1025, &reserved));
+        mailpit.ui_port = parsed
+            .ports
+            .iter()
+            .find(|(_, c)| *c == 8025)
+            .map(|(h, _)| *h)
+            .unwrap_or_else(|| find_free_port(8025, &reserved));
+        matched_service = Some("mailpit");
+    } else if img.contains("phpmyadmin") {
+        phpmyadmin.enabled = true;
+        phpmyadmin.port = first_port.unwrap_or_else(|| find_free_port(8080, &reserved));
+        matched_service = Some("phpmyadmin");
+    } else if img.contains("php") || img.contains("nginx") || img.contains("apache") || img.contains("httpd") {
+        php.enabled = true;
+        php.port = first_port.unwrap_or_else(|| find_free_port(8000, &reserved));
+        matched_service = Some("php");
+    }
+
+    let Some(svc_kind) = matched_service else {
+        bail!(
+            "Image '{}' requires a Linux VM or an explicit native command (e.g. `docker run --rm -v $(pwd):/app {} <cmd>`). LiteBox natively runs PHP, MySQL, PostgreSQL, Redis, Mailpit, and phpMyAdmin without a VM.",
+            parsed.image,
+            parsed.image
+        );
+    };
+
+    let cfg = ProjectConfig {
+        id: proj_id.clone(),
+        name: base_name,
+        path: mount_host_dir.to_string_lossy().to_string(),
+        domain: None,
+        auto_sleep_minutes: 0,
+        php,
+        mysql,
+        postgres,
+        redis,
+        mailpit,
+        phpmyadmin,
+        workers: Vec::new(),
+    };
+    let saved = add_or_update_project(cfg)?;
+    services::start_service(&saved, svc_kind)?;
+    println!("{}", short_container_id(&saved.id, svc_kind));
+    Ok(0)
+}
+
+fn resolve_cp_path(spec: &str) -> Result<PathBuf> {
+    if let Some((container, inner)) = spec.split_once(':') {
+        let (proj, svc) = resolve_container_target(container)?;
+        let dirs = project_dirs_readonly(&proj.id)?;
+        let trimmed = inner.trim_start_matches('/');
+        if svc == "mysql" && trimmed.starts_with("var/lib/mysql") {
+            let rel = trimmed.trim_start_matches("var/lib/mysql").trim_start_matches('/');
+            return Ok(dirs.mysql_data.join(rel));
+        }
+        let rel = trimmed
+            .trim_start_matches("var/www/html")
+            .trim_start_matches("var/www")
+            .trim_start_matches("app")
+            .trim_start_matches('/');
+        return Ok(PathBuf::from(&proj.path).join(rel));
+    }
+    Ok(PathBuf::from(spec))
+}
+
+fn copy_recursive(src: &Path, dst: &Path) -> Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let target = if dst.is_dir() {
+            dst.join(src.file_name().unwrap_or_default())
+        } else {
+            dst.to_path_buf()
+        };
+        fs::copy(src, target)?;
+    }
+    Ok(())
 }
 
 pub fn handle_docker_cli(invoked_as_compose: bool, args: &[String]) -> Result<i32> {
@@ -773,12 +1084,116 @@ pub fn handle_docker_cli(invoked_as_compose: bool, args: &[String]) -> Result<i3
 
     if args.is_empty() {
         println!("LiteBox Native Docker CLI (Zero-VM Engine)");
-        println!("Supported: compose, ps, start, stop, restart, logs, exec, inspect, images, network, volume, version, info");
+        println!("Supported: compose, run, ps, start, stop, restart, rm, logs, exec, cp, stats, top, port, inspect, images, network, volume, system, version, info");
         return Ok(0);
     }
 
     match args[0].as_str() {
         "compose" => handle_compose(&args[1..]),
+        "run" => handle_docker_run(&args[1..]),
+        "rm" => {
+            let delete_vol = args[1..].iter().any(|a| a == "-v" || a == "--volumes");
+            for target in args[1..].iter().filter(|a| !a.starts_with('-')) {
+                let (proj, svc) = resolve_container_target(target)?;
+                let _ = services::stop_service(&proj.id, &svc);
+                if target == &proj.id || target == &proj.name {
+                    let _ = remove_project(&proj.id, delete_vol);
+                }
+                println!("{}", target);
+            }
+            Ok(0)
+        }
+        "cp" => {
+            let positional: Vec<&String> = args[1..].iter().filter(|a| !a.starts_with('-')).collect();
+            if positional.len() < 2 {
+                bail!("Usage: docker cp <SRC_PATH|CONTAINER:SRC_PATH> <DEST_PATH|CONTAINER:DEST_PATH>");
+            }
+            let src = resolve_cp_path(positional[0])?;
+            let dst = resolve_cp_path(positional[1])?;
+            copy_recursive(&src, &dst)?;
+            Ok(0)
+        }
+        "stats" => {
+            let global = services::global_status()?;
+            println!(
+                "{:<14} {:<26} {:<10} {:<16} LIMIT",
+                "CONTAINER ID", "NAME", "CPU %", "MEM USAGE"
+            );
+            for p in &global.projects {
+                for s in &p.services {
+                    if !s.metrics.running {
+                        continue;
+                    }
+                    println!(
+                        "{:<14} {:<26} {:<10} {:<16} {}",
+                        short_container_id(&p.config.id, &s.name),
+                        format!("{}-{}", p.config.id, s.name.replace(':', "-")),
+                        format!("{:.1}%", s.metrics.cpu_percent),
+                        format!("{:.1} MiB", s.metrics.rss_mb),
+                        s.memory_limit
+                    );
+                }
+            }
+            Ok(0)
+        }
+        "top" => {
+            let target = args[1..]
+                .iter()
+                .find(|a| !a.starts_with('-'))
+                .ok_or_else(|| anyhow::anyhow!("Usage: docker top <container>"))?;
+            let (proj, svc) = resolve_container_target(target)?;
+            let st = services::project_status(&proj)?;
+            if let Some(s) = st.services.iter().find(|x| x.name == svc) {
+                if let Some(pid) = s.metrics.pid {
+                    let out = Command::new("/bin/ps")
+                        .args(["-p", &pid.to_string(), "-o", "uid,pid,ppid,pcpu,rss,etime,comm"])
+                        .output()?;
+                    print!("{}", String::from_utf8_lossy(&out.stdout));
+                    return Ok(0);
+                }
+            }
+            bail!("Container '{}' is not running.", target);
+        }
+        "port" => {
+            let target = args[1..]
+                .iter()
+                .find(|a| !a.starts_with('-'))
+                .ok_or_else(|| anyhow::anyhow!("Usage: docker port <container>"))?;
+            let (proj, svc) = resolve_container_target(target)?;
+            let st = services::project_status(&proj)?;
+            if let Some(s) = st.services.iter().find(|x| x.name == svc) {
+                if s.port > 0 {
+                    println!("{}/tcp -> 127.0.0.1:{}", s.port, s.port);
+                }
+            }
+            Ok(0)
+        }
+        "system" => match args.get(1).map(|s| s.as_str()) {
+            Some("df") => {
+                let global = services::global_status()?;
+                println!("{:<18} {:<10} {:<10} SIZE", "TYPE", "TOTAL", "ACTIVE");
+                println!(
+                    "{:<18} {:<10} {:<10} {:.1} MB",
+                    "LiteBox Projects",
+                    global.projects.len(),
+                    global.running_projects,
+                    global.total_disk_mb
+                );
+                Ok(0)
+            }
+            Some("prune") => {
+                let reg = load_registry()?;
+                for p in &reg.projects {
+                    let _ = services::clear_logs(&p.id, "all");
+                }
+                println!("Cleared LiteBox service logs across {} project(s).", reg.projects.len());
+                Ok(0)
+            }
+            _ => {
+                println!("Usage: docker system [df|prune]");
+                Ok(0)
+            }
+        },
         "--version" | "-v" | "version" => {
             println!("Docker version 27.0.0-litebox, build native (LiteBox Zero-VM Engine)");
             Ok(0)
@@ -922,16 +1337,37 @@ pub fn handle_docker_cli(invoked_as_compose: bool, args: &[String]) -> Result<i3
             }
             Ok(0)
         }
-        "volume" if args.get(1).map(|s| s.as_str()) == Some("ls") => {
-            let reg = load_registry()?;
-            println!("{:<12} {:<24} MOUNTPOINT", "DRIVER", "VOLUME NAME");
-            for p in &reg.projects {
-                if let Ok(dirs) = project_dirs_readonly(&p.id) {
-                    println!("{:<12} {:<24} {}", "local-ssd", format!("{}_data", p.id), dirs.base.display());
+        "volume" => match args.get(1).map(|s| s.as_str()) {
+            Some("ls") => {
+                let reg = load_registry()?;
+                println!("{:<12} {:<24} MOUNTPOINT", "DRIVER", "VOLUME NAME");
+                for p in &reg.projects {
+                    if let Ok(dirs) = project_dirs_readonly(&p.id) {
+                        println!("{:<12} {:<24} {}", "local-ssd", format!("{}_data", p.id), dirs.base.display());
+                    }
                 }
+                Ok(0)
             }
-            Ok(0)
-        }
+            Some("inspect") => {
+                let name = args.get(2).map(|s| s.trim_end_matches("_data")).unwrap_or("");
+                let reg = load_registry()?;
+                let proj = crate::config::find_project(&reg, name)?;
+                let dirs = project_dirs_readonly(&proj.id)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&json!([{
+                        "Name": format!("{}_data", proj.id),
+                        "Driver": "local-ssd",
+                        "Mountpoint": dirs.base.to_string_lossy()
+                    }]))?
+                );
+                Ok(0)
+            }
+            _ => {
+                println!("Usage: docker volume [ls|inspect]");
+                Ok(0)
+            }
+        },
         "network" if args.get(1).map(|s| s.as_str()) == Some("ls") => {
             println!("{:<14} {:<22} {:<10} SCOPE", "NETWORK ID", "NAME", "DRIVER");
             println!("{:<14} {:<22} {:<10} local", "litebox00001", "litebox_native", "host");
@@ -966,5 +1402,30 @@ mod tests {
         assert_eq!(normalize_service_alias("pgsql"), "postgres");
         assert_eq!(normalize_service_alias("cache"), "redis");
         assert_eq!(normalize_service_alias("pma"), "phpmyadmin");
+    }
+
+    #[test]
+    fn test_parse_docker_run_args_mysql_and_oneshot() {
+        let args: Vec<String> = vec![
+            "-d", "--name", "shop-db", "-p", "3307:3306", "-e", "MYSQL_DATABASE=shop", "mysql:8",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let parsed = parse_docker_run_args(&args).unwrap();
+        assert!(parsed.detached);
+        assert_eq!(parsed.name.as_deref(), Some("shop-db"));
+        assert_eq!(parsed.ports, vec![(3307, 3306)]);
+        assert_eq!(parsed.env.get("MYSQL_DATABASE").map(String::as_str), Some("shop"));
+        assert_eq!(parsed.image, "mysql:8");
+
+        let one: Vec<String> = vec!["--rm", "-v", "/tmp:/app", "composer", "install", "--no-dev"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let p2 = parse_docker_run_args(&one).unwrap();
+        assert!(p2.remove_after);
+        assert_eq!(p2.image, "composer");
+        assert_eq!(p2.cmd, vec!["install", "--no-dev"]);
     }
 }
