@@ -2,7 +2,7 @@
 
 **macOS için sanal makinesiz (Zero-VM), ultra düşük RAM tüketimli, Native (SwiftUI + Rust) Docker & OrbStack alternatifi.**
 
-[English Documentation](README.md) · [Tanıtım Sitesi](https://litebox.andacbasaran.com/) · [macOS İndir (.dmg)](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Değişiklik Günlüğü](CHANGELOG.md)
+[English Documentation](README.md) · [Tanıtım Sitesi](https://litebox.andacbasaran.com/) · [GitHub Sürümleri](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Değişiklik Günlüğü](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/ui-dashboard.svg" alt="LiteBox macOS Native SwiftUI Arayüzü" width="100%" />

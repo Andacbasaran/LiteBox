@@ -974,7 +974,7 @@
             <svg class="icon-sun" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           </button>
           <button class="nav-pill-btn" id="langToggle" type="button">EN</button>
-          <a class="nav-cta" href="/download/dmg" data-i18n="nav_dl">İndir</a>
+          <a class="nav-cta" href="#install" data-i18n="nav_dl">Kurulum</a>
         </div>
       </nav>
     </div>
@@ -991,11 +991,11 @@
       </p>
 
       <div class="hero-ctas">
-        <a class="btn-apple primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
-        <button class="btn-apple brew" id="copyBrewBtn" type="button">
+        <button class="btn-apple brew" id="copyBrewBtn" type="button" style="box-shadow: 0 0 0 1.5px var(--blue), var(--card-shadow);">
           <span>brew install --cask andacbasaran/tap/litebox</span>
           <span class="copy-chip" id="copyBrewLabel" data-i18n="copy">Kopyala</span>
         </button>
+        <a class="btn-apple primary" href="https://github.com/Andacbasaran/LiteBox" target="_blank" rel="noopener">GitHub</a>
       </div>
       <div class="hero-footnote" data-i18n="hero_meta">Sadece 2.3 MB · Apple Silicon &amp; Intel · Hem LiteBox.app hem litebox CLI · MIT</div>
 
@@ -1369,12 +1369,16 @@
     <!-- Final Install CTA -->
     <section id="install" class="block" style="padding-top:32px;">
       <div class="final-cta">
-        <h2 data-i18n="inst_h">Saniyeler içinde kurun.</h2>
-        <p data-i18n="inst_p">Homebrew ile tek komutta hem LiteBox.app hem de litebox CLI'ını Gatekeeper uyarısı olmadan yükleyin.</p>
+        <h2 data-i18n="inst_h">Homebrew ile saniyeler içinde kurun.</h2>
+        <p data-i18n="inst_p">Tek komutla hem LiteBox.app hem de terminaldeki litebox CLI'ını Gatekeeper uyarısı olmadan yükleyin.</p>
+        <pre class="mac-code" style="max-width:520px; margin:0 auto 22px; text-align:left;"><code><span class="c-dim"># Kurulum (LiteBox.app + litebox CLI)</span>
+<span class="c-acc">brew install --cask</span> andacbasaran/tap/litebox
+
+<span class="c-dim"># Güncelleme</span>
+<span class="c-acc">brew upgrade --cask</span> litebox</code></pre>
         <div class="hero-ctas" style="margin-bottom:0;">
-          <a class="btn-apple primary" href="/download/dmg" data-i18n="cta_dmg">macOS için İndir (.dmg)</a>
-          <a class="btn-apple brew" href="/download/checksums" style="font-family:var(--sans); padding:0 20px;">SHA256</a>
-          <a class="btn-apple brew" href="/releases" style="font-family:var(--sans); padding:0 20px;" data-i18n="cta_rel">Sürümler</a>
+          <button class="btn-apple primary" id="copyBrewBtn2" type="button" data-i18n="copy_brew_cta">Homebrew Komutunu Kopyala</button>
+          <a class="btn-apple brew" href="/releases" style="font-family:var(--sans); padding:0 20px;" data-i18n="cta_rel">GitHub Releases</a>
         </div>
       </div>
     </section>
@@ -1414,11 +1418,11 @@
     // 2. Bilingual TR/EN Dictionary
     const dict = {
       tr: {
-        nav_features: "Özellikler", nav_migration: "Taşıma", nav_workflow: "CLI", nav_compare: "Karşılaştırma", nav_dl: "İndir",
+        nav_features: "Özellikler", nav_migration: "Taşıma", nav_workflow: "CLI", nav_compare: "Karşılaştırma", nav_dl: "Kurulum",
         kicker: "LiteBox 0.6 · macOS 14+ için Native SwiftUI & Rust",
         hero_title: "Sanal makine yok.<br />Boşta sıfır RAM.",
         hero_sub: "PHP, MySQL, PostgreSQL, Redis, Mailpit ve phpMyAdmin'i Mac'inizde Docker Desktop veya OrbStack olmadan, native hızda çalıştırın.",
-        cta_dmg: "macOS için İndir (.dmg)", cta_rel: "Sürümler", copy: "Kopyala", copied: "Kopyalandı",
+        copy_brew_cta: "Homebrew Komutunu Kopyala", cta_rel: "GitHub Releases", copy: "Kopyala", copied: "Kopyalandı",
         hero_meta: "Sadece 2.3 MB · Apple Silicon & Intel · Hem LiteBox.app hem litebox CLI · MIT",
         sb_projects: "Projeler", sb_mem: "BELLEK", m_ram: "Canlı Bellek", m_ssd: "İzole SSD", m_svc: "Servisler", m_fw: "Çatı", m_workers: "4-Worker PHP",
         dt_services: "Servisler", dt_logs: "Günlükler", dt_env: "Ortam & DB",
@@ -1444,7 +1448,7 @@
         tp3_h: "Çalışan konteynerlerden 1 tıkla geçiş", tp3_p: "Docker Desktop veya OrbStack açıkken tarayın; portlar korunur, veritabanı ve .env uyarlanır, VM kapatılır.",
         cmp_h: "Rakamlar ortada.", cmp_p: "Apple Silicon Mac üzerinde ölçülen gerçek kaynak tüketimi.", cmp_cap: "macOS üzerinde PHP + MySQL geliştirme ortamı karşılaştırması",
         col_m: "Ölçüm", r_idle: "Boşta RAM", r_active: "PHP + MySQL aktif", r_size: "Uygulama boyutu", r_boot: "Başlatma süresi", r_iso: "Veri izolasyonu",
-        inst_h: "Saniyeler içinde kurun.", inst_p: "Homebrew ile tek komutta hem LiteBox.app hem de litebox CLI'ını Gatekeeper uyarısı olmadan yükleyin.",
+        inst_h: "Homebrew ile saniyeler içinde kurun.", inst_p: "Tek komutla hem LiteBox.app hem de terminaldeki litebox CLI'ını Gatekeeper uyarısı olmadan yükleyin.",
         step_hl: [
           "✓ nginx + php-fpm eşlendi · Port 80 birebir korunur",
           "✓ mysqldump alındı · DB_HOST=mysql → 127.0.0.1 güncellendi",
@@ -1453,11 +1457,11 @@
         ]
       },
       en: {
-        nav_features: "Features", nav_migration: "Migration", nav_workflow: "CLI", nav_compare: "Compare", nav_dl: "Download",
+        nav_features: "Features", nav_migration: "Migration", nav_workflow: "CLI", nav_compare: "Compare", nav_dl: "Install",
         kicker: "LiteBox 0.6 · Native SwiftUI & Rust for macOS 14+",
         hero_title: "Zero VM.<br />Zero idle RAM.",
         hero_sub: "Run PHP, MySQL, PostgreSQL, Redis, Mailpit, and phpMyAdmin natively on your Mac without Docker Desktop or OrbStack.",
-        cta_dmg: "Download for macOS (.dmg)", cta_rel: "Releases", copy: "Copy", copied: "Copied",
+        copy_brew_cta: "Copy Homebrew Command", cta_rel: "GitHub Releases", copy: "Copy", copied: "Copied",
         hero_meta: "Only 2.3 MB · Apple Silicon & Intel · Includes LiteBox.app + litebox CLI · MIT",
         sb_projects: "Projects", sb_mem: "MEMORY", m_ram: "Live Memory", m_ssd: "Isolated SSD", m_svc: "Services", m_fw: "Framework", m_workers: "4-Worker PHP",
         dt_services: "Services", dt_logs: "Logs", dt_env: ".env & DB",
@@ -1483,7 +1487,7 @@
         tp3_h: "1-click migration from live containers", tp3_p: "Scan while Docker Desktop or OrbStack is running — LiteBox preserves ports, migrates databases, updates .env, and quits the VM.",
         cmp_h: "The numbers speak.", cmp_p: "Real RSS memory measured on Apple Silicon macOS.", cmp_cap: "PHP + MySQL dev stack resource comparison on macOS",
         col_m: "Metric", r_idle: "Idle RAM", r_active: "PHP + MySQL active", r_size: "App size", r_boot: "Startup time", r_iso: "Data isolation",
-        inst_h: "Up and running in seconds.", inst_p: "Install both LiteBox.app and the litebox CLI in one Homebrew command with no macOS Gatekeeper warning.",
+        inst_h: "Install in seconds via Homebrew.", inst_p: "Install both LiteBox.app and the litebox CLI in one command with no macOS Gatekeeper warning.",
         step_hl: [
           "✓ nginx + php-fpm paired · Port 80 preserved verbatim",
           "✓ mysqldump ready · DB_HOST=mysql → 127.0.0.1 updated",
@@ -1523,6 +1527,14 @@
         await navigator.clipboard.writeText("brew install --cask andacbasaran/tap/litebox");
         lbl.textContent = dict[lang].copied;
         setTimeout(() => { lbl.textContent = dict[lang].copy; }, 1800);
+      } catch {}
+    });
+    document.getElementById("copyBrewBtn2")?.addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText("brew install --cask andacbasaran/tap/litebox");
+        btn.textContent = dict[lang].copied + " ✓";
+        setTimeout(() => { btn.textContent = dict[lang].copy_brew_cta; }, 1800);
       } catch {}
     });
 

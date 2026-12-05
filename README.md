@@ -2,7 +2,7 @@
 
 **Zero-VM, ultra-low-RAM native macOS alternative to Docker Desktop & OrbStack for PHP, MySQL, PostgreSQL, Redis, Mailpit, and phpMyAdmin.**
 
-[Türkçe Dokümantasyon](README.tr.md) · [Live Website](https://litebox.andacbasaran.com/) · [Download macOS (.dmg)](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Changelog](CHANGELOG.md)
+[Türkçe Dokümantasyon](README.tr.md) · [Live Website](https://litebox.andacbasaran.com/) · [GitHub Releases](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Changelog](CHANGELOG.md)
 
 <p align="center">
   <img src="assets/ui-dashboard-en.svg" alt="LiteBox macOS Native SwiftUI Dashboard" width="100%" />
