@@ -20,7 +20,11 @@ pub struct RuntimeReport {
     #[serde(default)]
     pub php_extensions: Vec<String>,
     pub mysql: BinaryInfo,
+    #[serde(default)]
+    pub mysql_versions: Vec<BinaryInfo>,
     pub postgres: BinaryInfo,
+    #[serde(default)]
+    pub postgres_versions: Vec<BinaryInfo>,
     pub redis: BinaryInfo,
     pub mailpit: BinaryInfo,
     pub phpmyadmin: BinaryInfo,
@@ -400,6 +404,99 @@ pub fn detect_php_extensions(php_versions: &[BinaryInfo]) -> Vec<String> {
     exts
 }
 
+pub fn detect_mysql_versions() -> Vec<BinaryInfo> {
+    let prefix = homebrew_prefix();
+    let specs = [
+        ("MySQL (default)", "mysql", prefix.join("bin/mysqld")),
+        ("MySQL", "mysql", prefix.join("opt/mysql/bin/mysqld")),
+        ("MySQL 8.4", "mysql@8.4", prefix.join("opt/mysql@8.4/bin/mysqld")),
+        ("MySQL 8.0", "mysql@8.0", prefix.join("opt/mysql@8.0/bin/mysqld")),
+        ("MariaDB", "mariadb", prefix.join("opt/mariadb/bin/mariadbd")),
+    ];
+    let mut found = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (label, formula, path) in specs {
+        if path.exists() {
+            let path_str = path.to_string_lossy().to_string();
+            let canonical = std::fs::canonicalize(&path)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| path_str.clone());
+            if !seen.contains(&canonical) {
+                seen.push(canonical);
+                found.push(BinaryInfo {
+                    name: label.to_string(),
+                    version: run_version(&path, &["--version"]),
+                    path: path_str,
+                    installed: true,
+                    brew_formula: formula.to_string(),
+                });
+            }
+        }
+    }
+    found
+}
+
+pub fn detect_postgres_versions() -> Vec<BinaryInfo> {
+    let prefix = homebrew_prefix();
+    let mut candidates: Vec<(String, String, PathBuf)> = vec![
+        ("PostgreSQL (default)".to_string(), "postgresql@16".to_string(), prefix.join("bin/postgres")),
+        ("PostgreSQL 17".to_string(), "postgresql@17".to_string(), prefix.join("opt/postgresql@17/bin/postgres")),
+        ("PostgreSQL 16".to_string(), "postgresql@16".to_string(), prefix.join("opt/postgresql@16/bin/postgres")),
+        ("PostgreSQL 15".to_string(), "postgresql@15".to_string(), prefix.join("opt/postgresql@15/bin/postgres")),
+        ("PostgreSQL 14".to_string(), "postgresql@14".to_string(), prefix.join("opt/postgresql@14/bin/postgres")),
+    ];
+    let opt_dir = prefix.join("opt");
+    if let Ok(entries) = std::fs::read_dir(&opt_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().to_string();
+            if fname.starts_with("postgresql@") {
+                let ver = fname.trim_start_matches("postgresql@");
+                candidates.push((
+                    format!("PostgreSQL {}", ver),
+                    fname.clone(),
+                    entry.path().join("bin/postgres"),
+                ));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (label, formula, path) in candidates {
+        if path.exists() {
+            let path_str = path.to_string_lossy().to_string();
+            let canonical = std::fs::canonicalize(&path)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| path_str.clone());
+            if !seen.contains(&canonical) {
+                seen.push(canonical);
+                found.push(BinaryInfo {
+                    name: label,
+                    version: run_version(&path, &["--version"]),
+                    path: path_str,
+                    installed: true,
+                    brew_formula: formula,
+                });
+            }
+        }
+    }
+    found
+}
+
+pub fn resolve_postgres_bin_dir(requested_version: Option<&str>) -> Option<PathBuf> {
+    let prefix = homebrew_prefix();
+    if let Some(ver) = requested_version {
+        let v = ver.trim();
+        if !v.is_empty() && v != "auto" {
+            let major = v.split('.').next().unwrap_or(v);
+            let direct = prefix.join(format!("opt/postgresql@{}/bin", major));
+            if direct.join("postgres").exists() {
+                return Some(direct);
+            }
+        }
+    }
+    find_postgres_bin_dir()
+}
+
 pub fn detect_all() -> RuntimeReport {
     let brew = find_brew();
     let php_versions = detect_php_versions();
@@ -410,7 +507,9 @@ pub fn detect_all() -> RuntimeReport {
         php_versions,
         php_extensions,
         mysql: detect_mysql(),
+        mysql_versions: detect_mysql_versions(),
         postgres: detect_postgres(),
+        postgres_versions: detect_postgres_versions(),
         redis: detect_redis(),
         mailpit: detect_mailpit(),
         phpmyadmin: detect_phpmyadmin(),
@@ -434,6 +533,7 @@ pub fn install_formula(formula: &str) -> Result<String> {
         "redis",
         "mailpit",
         "phpmyadmin",
+        "mkcert",
     ];
     if !allowed.contains(&formula) {
         bail!("Unsupported Homebrew formula: {}", formula);

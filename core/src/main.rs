@@ -75,6 +75,10 @@ struct AddArgs {
     postgres_db: String,
     #[arg(long, default_value = "postgres")]
     postgres_user: String,
+    #[arg(long)]
+    postgres_version: Option<String>,
+    #[arg(long)]
+    postgres_password: Option<String>,
     #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
     redis: bool,
     #[arg(long, default_value_t = 6379)]
@@ -199,6 +203,8 @@ enum Commands {
         project: String,
         #[arg(long)]
         out: String,
+        #[arg(long)]
+        engine: Option<String>,
     },
 
     /// Import a .sql file into the project's database (MySQL or PostgreSQL)
@@ -206,6 +212,8 @@ enum Commands {
         project: String,
         #[arg(long)]
         file: String,
+        #[arg(long)]
+        engine: Option<String>,
     },
 
     /// Automatically resolve conflicting ports for stopped services in a project
@@ -213,6 +221,12 @@ enum Commands {
 
     /// Manage one-time macOS LaunchDaemon for passwordless Port 80
     Port80Helper {
+        /// Action: status, install, or uninstall
+        action: String,
+    },
+
+    /// Manage local HTTPS / TLS (Port 443) certificates and LaunchDaemon for .test domains
+    Tls {
         /// Action: status, install, or uninstall
         action: String,
     },
@@ -247,7 +261,7 @@ enum Commands {
         args: Vec<String>,
     },
 
-    /// Internal lightweight Host-aware TCP/HTTP reverse proxy for privileged ports (< 1024)
+    /// Internal lightweight Host-aware TCP/HTTP(S) reverse proxy for privileged ports (< 1024)
     #[command(hide = true)]
     Proxy {
         #[arg(long)]
@@ -256,6 +270,10 @@ enum Commands {
         target: String,
         #[arg(long)]
         routes: Option<String>,
+        #[arg(long)]
+        tls_cert: Option<String>,
+        #[arg(long)]
+        tls_key: Option<String>,
     },
 }
 
@@ -456,6 +474,8 @@ fn run(cli: Cli) -> Result<()> {
                 postgres_shared_buffers,
                 postgres_db,
                 postgres_user,
+                postgres_version,
+                postgres_password,
                 redis,
                 redis_port,
                 redis_maxmemory,
@@ -487,6 +507,12 @@ fn run(cli: Cli) -> Result<()> {
             let existing_mysql_password = existing_proj
                 .as_ref()
                 .and_then(|p| p.mysql.root_password.clone());
+            let existing_pg_version = existing_proj
+                .as_ref()
+                .and_then(|p| p.postgres.version.clone());
+            let existing_pg_password = existing_proj
+                .as_ref()
+                .and_then(|p| p.postgres.password.clone());
             let workers: Vec<WorkerConfig> = if let Some(ref raw_w) = workers_json {
                 serde_json::from_str(raw_w).unwrap_or(existing_workers)
             } else {
@@ -523,6 +549,12 @@ fn run(cli: Cli) -> Result<()> {
                     shared_buffers: postgres_shared_buffers,
                     database: postgres_db,
                     user: postgres_user,
+                    version: postgres_version
+                        .filter(|s| !s.trim().is_empty())
+                        .or(existing_pg_version),
+                    password: postgres_password
+                        .filter(|s| !s.trim().is_empty())
+                        .or(existing_pg_password),
                 },
                 redis: RedisConfig {
                     enabled: redis,
@@ -669,20 +701,20 @@ fn run(cli: Cli) -> Result<()> {
                 println!("Cleared logs for '{}'", proj.name);
             }
         }
-        Commands::DbDump { project, out } => {
+        Commands::DbDump { project, out, engine } => {
             let reg = load_registry()?;
             let proj = find_project(&reg, &project)?;
-            let msg = services::db_dump(proj, &PathBuf::from(&out))?;
+            let msg = services::db_dump(proj, &PathBuf::from(&out), engine.as_deref())?;
             if cli.json {
                 println!("{}", json!({ "ok": true, "message": msg, "out": out }));
             } else {
                 println!("{}", msg);
             }
         }
-        Commands::DbImport { project, file } => {
+        Commands::DbImport { project, file, engine } => {
             let reg = load_registry()?;
             let proj = find_project(&reg, &project)?;
-            let msg = services::db_import(proj, &PathBuf::from(&file))?;
+            let msg = services::db_import(proj, &PathBuf::from(&file), engine.as_deref())?;
             if cli.json {
                 println!("{}", json!({ "ok": true, "message": msg, "file": file }));
             } else {
@@ -731,6 +763,24 @@ fn run(cli: Cli) -> Result<()> {
                     }
                 }
                 other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
+            }
+        }
+        Commands::Tls { action } => {
+            let st = match action.as_str() {
+                "status" => services::tls_status()?,
+                "install" => services::install_tls_helper()?,
+                "uninstall" => services::uninstall_tls_helper()?,
+                other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string(&st)?);
+            } else {
+                println!(
+                    "Local HTTPS (Port 443): {} (cert: {}, mkcert: {})",
+                    if st.installed { "installed" } else { "not installed" },
+                    if st.cert_exists { &st.cert_path } else { "none" },
+                    if st.mkcert_available { "available" } else { "using local OpenSSL CA" }
+                );
             }
         }
         Commands::Settings { allow_lan } => {
@@ -823,8 +873,24 @@ fn run(cli: Cli) -> Result<()> {
                 std::process::exit(code);
             }
         }
-        Commands::Proxy { listen, target, routes } => {
-            services::run_tcp_proxy(&listen, &target, routes.as_deref())?;
+        Commands::Proxy {
+            listen,
+            target,
+            routes,
+            tls_cert,
+            tls_key,
+        } => {
+            if let (Some(cert), Some(key)) = (tls_cert.as_deref(), tls_key.as_deref()) {
+                services::run_tls_proxy(
+                    &listen,
+                    &target,
+                    routes.as_deref(),
+                    &PathBuf::from(cert),
+                    &PathBuf::from(key),
+                )?;
+            } else {
+                services::run_tcp_proxy(&listen, &target, routes.as_deref())?;
+            }
         }
     }
     Ok(())

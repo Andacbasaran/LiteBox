@@ -19,10 +19,16 @@ struct RamSample: Identifiable {
 final class AppState: ObservableObject {
     @Published var globalStatus: GlobalStatus = .empty
     @Published var runtimeReport: RuntimeReport?
-    @Published var selection: SidebarSelection? = .overview
+    @Published var selection: SidebarSelection? = .overview {
+        didSet { updateLogWatcher() }
+    }
     @Published var logsText: String = ""
-    @Published var selectedLogService: String = "all"
-    @Published var autoRefreshLogs: Bool = false
+    @Published var selectedLogService: String = "all" {
+        didSet { updateLogWatcher() }
+    }
+    @Published var autoRefreshLogs: Bool = false {
+        didSet { updateLogWatcher() }
+    }
     @Published var isBusy: Bool = false
     @Published var busyLabel: String = ""
     @Published var errorMessage: String?
@@ -37,6 +43,8 @@ final class AppState: ObservableObject {
 
     private var pollTask: Task<Void, Never>?
     private var tickCounter: Int = 0
+    private var isRefreshingStatus: Bool = false
+    private let logWatcher = LogFileWatcher()
     private var activeObserver: NSObjectProtocol?
     private var terminateObserver: NSObjectProtocol?
 
@@ -83,8 +91,25 @@ final class AppState: ObservableObject {
 
     deinit {
         pollTask?.cancel()
+        logWatcher.stop()
         if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
         if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
+    }
+
+    private func updateLogWatcher() {
+        guard autoRefreshLogs, case .project(let pid) = selection else {
+            logWatcher.stop()
+            return
+        }
+        let service = selectedLogService
+        logWatcher.watch(projectId: pid, service: service) { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoRefreshLogs, case .project(let currentPid) = self.selection, currentPid == pid else {
+                    return
+                }
+                await self.loadLogs(for: pid)
+            }
+        }
     }
 
     func showToast(_ message: String) {
@@ -114,9 +139,6 @@ final class AppState: ObservableObject {
                 guard let self else { break }
                 if !self.isBusy {
                     await self.refreshStatus()
-                    if isActive && self.autoRefreshLogs, case .project(let pid) = self.selection {
-                        await self.loadLogs(for: pid)
-                    }
                     self.tickCounter += 1
                     // Run auto-sleep check only when explicitly enabled in Settings
                     if self.autoSleepEnabled && self.tickCounter % 5 == 0 {
@@ -133,8 +155,11 @@ final class AppState: ObservableObject {
     }
 
     func refreshStatus() async {
+        guard !isRefreshingStatus else { return }
+        isRefreshingStatus = true
+        defer { isRefreshingStatus = false }
         do {
-            let status = try await CoreBridge.shared.run(["status"], as: GlobalStatus.self)
+            let status = try await CoreBridge.shared.run(["status"], as: GlobalStatus.self, timeoutSeconds: 20)
             if self.globalStatus != status {
                 self.globalStatus = status
             }
@@ -382,7 +407,7 @@ final class AppState: ObservableObject {
 
     func installFormula(_ formula: String) async {
         await performAction("Homebrew ile \(formula) kuruluyor...") {
-            _ = try await CoreBridge.shared.runRaw(["install", formula])
+            _ = try await CoreBridge.shared.runRaw(["install", formula], timeoutSeconds: 600)
             await self.refreshRuntimes()
             self.showToast("\(formula) kuruldu!")
         }
@@ -417,20 +442,22 @@ final class AppState: ObservableObject {
         }
     }
 
-    func dumpDatabase(project: ProjectStatus, compressed: Bool = false) {
+    func dumpDatabase(project: ProjectStatus, compressed: Bool = false, engine: String? = nil) {
+        let resolvedEngine = engine ?? (project.config.mysql.enabled ? "mysql" : "postgres")
         let panel = NSSavePanel()
         panel.title = compressed ? "Sıkıştırılmış Veritabanı Yedeğini Kaydet (.sql.gz)" : "Veritabanı Yedeğini Kaydet (.sql)"
-        let dbName = project.config.mysql.enabled ? project.config.mysql.database : project.config.postgres.database
+        let dbName = resolvedEngine == "postgres" ? project.config.postgres.database : project.config.mysql.database
         let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
         let ext = compressed ? "sql.gz" : "sql"
-        panel.nameFieldStringValue = "\(project.id)-\(dbName)-\(stamp).\(ext)"
+        panel.nameFieldStringValue = "\(project.id)-\(resolvedEngine)-\(dbName)-\(stamp).\(ext)"
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
             Task {
                 await performAction("Veritabanı yedekleniyor…") {
                     let res = try await CoreBridge.shared.run(
-                        ["db-dump", project.id, "--out", url.path],
-                        as: DbActionResponse.self
+                        ["db-dump", project.id, "--out", url.path, "--engine", resolvedEngine],
+                        as: DbActionResponse.self,
+                        timeoutSeconds: 600
                     )
                     self.showToast(res.message)
                 }
@@ -438,7 +465,8 @@ final class AppState: ObservableObject {
         }
     }
 
-    func importDatabase(project: ProjectStatus) {
+    func importDatabase(project: ProjectStatus, engine: String? = nil) {
+        let resolvedEngine = engine ?? (project.config.mysql.enabled ? "mysql" : "postgres")
         let panel = NSOpenPanel()
         panel.title = "İçe Aktarılacak .sql veya .sql.gz Dosyasını Seç"
         panel.canChooseFiles = true
@@ -448,8 +476,9 @@ final class AppState: ObservableObject {
             Task {
                 await performAction("SQL dosyası içe aktarılıyor…") {
                     let res = try await CoreBridge.shared.run(
-                        ["db-import", project.id, "--file", url.path],
-                        as: DbActionResponse.self
+                        ["db-import", project.id, "--file", url.path, "--engine", resolvedEngine],
+                        as: DbActionResponse.self,
+                        timeoutSeconds: 600
                     )
                     await self.refreshStatus()
                     self.showToast(res.message)

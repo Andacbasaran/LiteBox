@@ -28,10 +28,10 @@ struct RuntimesView: View {
             }
 
             if let report = appState.runtimeReport {
-                Section("Paket Yöneticisi") {
+                Section(L10n.t("Paket Yöneticisi", en: "Package Manager")) {
                     row(
                         title: "Homebrew",
-                        subtitle: report.brew_path ?? "Kurulu değil — brew.sh",
+                        subtitle: report.brew_path ?? L10n.t("Kurulu değil — brew.sh", en: "Not installed — brew.sh"),
                         path: nil,
                         symbol: "mug.fill",
                         tint: .brown,
@@ -80,14 +80,26 @@ struct RuntimesView: View {
                 }
 
                 Section {
-                    row(info: report.mysql, style: .of("mysql"))
-                    row(info: report.postgres, style: .of("postgres"))
+                    if let mysqls = report.mysql_versions, !mysqls.isEmpty {
+                        ForEach(mysqls) { m in
+                            row(info: m, style: .of("mysql"))
+                        }
+                    } else {
+                        row(info: report.mysql, style: .of("mysql"))
+                    }
+                    if let pgs = report.postgres_versions, !pgs.isEmpty {
+                        ForEach(pgs) { pg in
+                            row(info: pg, style: .of("postgres"))
+                        }
+                    } else {
+                        row(info: report.postgres, style: .of("postgres"))
+                    }
                 } header: {
-                    Text("Veritabanları")
+                    Text(L10n.t("Veritabanları", en: "Databases"))
                 } footer: {
                     HStack(spacing: 8) {
-                        Text("Ek MySQL sürümü yükle:")
-                        ForEach(["mysql@8.0", "mysql@8.4"], id: \.self) { formula in
+                        Text(L10n.t("Ek sürüm yükle:", en: "Install version:"))
+                        ForEach(["mysql@8.0", "mysql@8.4", "postgresql@16", "postgresql@17"], id: \.self) { formula in
                             Button(formula) {
                                 Task { await appState.installFormula(formula) }
                             }
@@ -97,7 +109,7 @@ struct RuntimesView: View {
                     }
                 }
 
-                Section("Önbellek, E‑posta ve Araçlar") {
+                Section(L10n.t("Önbellek, E‑posta ve Araçlar", en: "Cache, Mail & Tools")) {
                     row(info: report.redis, style: .of("redis"))
                     row(info: report.mailpit, style: .of("mailpit"))
                     row(info: report.phpmyadmin, style: .of("phpmyadmin"))
@@ -114,8 +126,8 @@ struct RuntimesView: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Servisler")
-        .navigationSubtitle("Homebrew ile yönetilen native çalışma ortamları")
+        .navigationTitle(L10n.t("Servisler", en: "Runtimes"))
+        .navigationSubtitle(L10n.t("Homebrew ile yönetilen native çalışma ortamları", en: "Native runtimes managed via Homebrew"))
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {

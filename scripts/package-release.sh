@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${1:-0.1.0}"
+CARGO_VERSION="$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' "$ROOT_DIR/core/Cargo.toml")"
+VERSION="${1:-${CARGO_VERSION:-0.6.7}}"
 ARCH="$(uname -m)"
 if [ "$ARCH" = "arm64" ]; then
   ARCH_LABEL="arm64"
@@ -10,7 +11,7 @@ else
   ARCH_LABEL="x86_64"
 fi
 
-"$ROOT_DIR/scripts/build-app.sh"
+"$ROOT_DIR/scripts/build-app.sh" "$VERSION"
 
 DIST_DIR="$ROOT_DIR/dist"
 APP_PATH="$DIST_DIR/LiteBox.app"

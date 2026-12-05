@@ -37,6 +37,8 @@ struct PostgresConfig: Codable, Sendable, Hashable {
     var shared_buffers: String
     var database: String
     var user: String
+    var version: String?
+    var password: String?
 }
 
 struct RedisConfig: Codable, Sendable, Hashable {
@@ -143,7 +145,9 @@ struct RuntimeReport: Codable, Sendable {
     var php_versions: [BinaryInfo]
     var php_extensions: [String]?
     var mysql: BinaryInfo
+    var mysql_versions: [BinaryInfo]?
     var postgres: BinaryInfo
+    var postgres_versions: [BinaryInfo]?
     var redis: BinaryInfo
     var mailpit: BinaryInfo
     var phpmyadmin: BinaryInfo
@@ -164,6 +168,14 @@ struct Port80HelperStatus: Codable, Sendable {
     var ok: Bool
     var installed: Bool
     var outdated: Bool?
+}
+
+struct TlsHelperStatus: Codable, Sendable {
+    var ok: Bool
+    var installed: Bool
+    var cert_exists: Bool
+    var cert_path: String
+    var mkcert_available: Bool
 }
 
 struct LogsResponse: Codable, Sendable {

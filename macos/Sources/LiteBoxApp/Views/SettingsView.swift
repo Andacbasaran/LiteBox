@@ -3,18 +3,21 @@ import AppKit
 import ServiceManagement
 
 struct SettingsView: View {
+    @AppStorage(L10n.storageKey) private var appLanguage: String = AppLanguage.system.rawValue
+
     var body: some View {
         TabView {
             GeneralSettingsTab()
-                .tabItem { Label("Genel", systemImage: "gearshape") }
+                .tabItem { Label(L10n.t("Genel", en: "General"), systemImage: "gearshape") }
             NetworkAndDockerTab()
-                .tabItem { Label("Ağ & Docker", systemImage: "network") }
+                .tabItem { Label(L10n.t("Ağ & Docker", en: "Network & Docker"), systemImage: "network") }
             UpdatesAndDataTab()
-                .tabItem { Label("Güncellemeler", systemImage: "arrow.down.circle") }
+                .tabItem { Label(L10n.t("Güncellemeler", en: "Updates"), systemImage: "arrow.down.circle") }
             AboutView()
-                .tabItem { Label("Hakkında", systemImage: "info.circle") }
+                .tabItem { Label(L10n.t("Hakkında", en: "About"), systemImage: "info.circle") }
         }
-        .frame(width: 540, height: 420)
+        .id(appLanguage)
+        .frame(width: 540, height: 450)
     }
 }
 
@@ -56,15 +59,37 @@ private struct GeneralSettingsTab: View {
     @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @AppStorage("stopServicesOnQuit") private var stopServicesOnQuit = false
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
+    @AppStorage(L10n.storageKey) private var appLanguage: String = AppLanguage.system.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
 
     var body: some View {
         Form {
-            Section("Başlangıç ve Görünüm") {
+            Section(L10n.t("Başlangıç ve Görünüm", en: "Startup & Appearance")) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "globe", tint: .indigo, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("Dil", en: "Language"))
+                            .font(.body)
+                        Text(L10n.t("Arayüz dili (anında uygulanır).", en: "Interface language (applied immediately)."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Picker("", selection: $appLanguage) {
+                        ForEach(AppLanguage.allCases) { lang in
+                            Text(lang.displayName).tag(lang.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+                .padding(.vertical, 2)
+
                 SettingsToggleRow(
-                    title: "Oturum açıldığında başlat",
-                    subtitle: "Giriş yaptığınızda arka planda hazır bekler.",
+                    title: L10n.t("Oturum açıldığında başlat", en: "Launch at login"),
+                    subtitle: L10n.t("Giriş yaptığınızda arka planda hazır bekler.", en: "Start LiteBox automatically when you log in."),
                     symbol: "power",
                     tint: .green,
                     isOn: Binding(
@@ -91,26 +116,26 @@ private struct GeneralSettingsTab: View {
                 }
 
                 SettingsToggleRow(
-                    title: "Üst menü çubuğunda göster",
-                    subtitle: "Hızlı başlat/durdur ve canlı bellek göstergesi.",
+                    title: L10n.t("Üst menü çubuğunda göster", en: "Show menu bar icon"),
+                    subtitle: L10n.t("Hızlı başlat/durdur ve canlı bellek göstergesi.", en: "Quick start/stop and live memory indicator."),
                     symbol: "menubar.rectangle",
                     tint: .blue,
                     isOn: $showMenuBarIcon
                 )
 
                 SettingsToggleRow(
-                    title: "Kapatılırken servisleri durdur",
-                    subtitle: "LiteBox'tan çıkıldığında çalışan tüm projeleri kapatır.",
+                    title: L10n.t("Kapatılırken servisleri durdur", en: "Stop services on quit"),
+                    subtitle: L10n.t("LiteBox'tan çıkıldığında çalışan tüm projeleri kapatır.", en: "Shut down all running projects when quitting LiteBox."),
                     symbol: "stop.circle",
                     tint: .red,
                     isOn: $stopServicesOnQuit
                 )
             }
 
-            Section("Güç ve Bellek") {
+            Section(L10n.t("Güç ve Bellek", en: "Power & Memory")) {
                 SettingsToggleRow(
-                    title: "Otomatik uyku (Auto-Sleep)",
-                    subtitle: "Süresi ayarlı boşta kalan projeleri 0 MB RAM'e indirir.",
+                    title: L10n.t("Otomatik uyku (Auto-Sleep)", en: "Auto-Sleep"),
+                    subtitle: L10n.t("Süresi ayarlı boşta kalan projeleri 0 MB RAM'e indirir.", en: "Automatically stop idle projects to 0 MB RAM."),
                     symbol: "moon.zzz.fill",
                     tint: .purple,
                     isOn: $autoSleepEnabled
@@ -133,15 +158,19 @@ private struct NetworkAndDockerTab: View {
     @State private var port80Busy = false
     @State private var port80Error: String?
 
-    @State private var allowLanAccess = true
+    @State private var tlsHelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port443.plist")
+    @State private var tlsBusy = false
+    @State private var tlsError: String?
+
+    @State private var allowLanAccess = false
     @State private var lanBusy = false
 
     var body: some View {
         Form {
-            Section("Docker CLI Uyumluluğu") {
+            Section(L10n.t("Docker CLI Uyumluluğu", en: "Docker CLI Compatibility")) {
                 SettingsToggleRow(
-                    title: "Docker & Compose komutlarını LiteBox'ta çalıştır",
-                    subtitle: "Terminal ve AI ajanları (Cursor, Claude Code) sıfır VM ile çalışır.",
+                    title: L10n.t("Docker & Compose komutlarını LiteBox'ta çalıştır", en: "Run Docker & Compose commands via LiteBox"),
+                    subtitle: L10n.t("Terminal ve AI ajanları (Cursor, Claude Code) sıfır VM ile çalışır.", en: "Terminal & AI agents run with zero VM overhead."),
                     symbol: "shippingbox.fill",
                     tint: .indigo,
                     isOn: Binding(
@@ -172,10 +201,10 @@ private struct NetworkAndDockerTab: View {
                 }
             }
 
-            Section("Port ve Ağ Erişimi") {
+            Section(L10n.t("Port ve Ağ Erişimi", en: "Ports & Network Access")) {
                 SettingsToggleRow(
-                    title: "Port 80 şifresiz köprü",
-                    subtitle: "Tek seferlik kurulum; Port 80 ve .test alan adlarında şifre sormaz.",
+                    title: L10n.t("Port 80 şifresiz köprü", en: "Passwordless Port 80 bridge"),
+                    subtitle: L10n.t("Tek seferlik kurulum; Port 80 ve .test alan adlarında şifre sormaz.", en: "One-time setup for Port 80 and .test domains."),
                     symbol: "bolt.shield.fill",
                     tint: .orange,
                     isOn: Binding(
@@ -229,8 +258,40 @@ private struct NetworkAndDockerTab: View {
                 }
 
                 SettingsToggleRow(
-                    title: "Yerel ağ (LAN) erişimi (0.0.0.0)",
-                    subtitle: "Kapalıyken servisler yalnızca 127.0.0.1 üzerinden erişilebilir.",
+                    title: L10n.t("Yerel HTTPS (Port 443 / .test)", en: "Local HTTPS (Port 443 / .test)"),
+                    subtitle: L10n.t("Otomatik yerel TLS sertifikası (mkcert / CA) ile https://*.test desteği.", en: "Automatic local TLS certs (mkcert / CA) for https://*.test."),
+                    symbol: "lock.shield.fill",
+                    tint: .green,
+                    isOn: Binding(
+                        get: { tlsHelperEnabled },
+                        set: { enable in
+                            tlsBusy = true
+                            tlsError = nil
+                            Task {
+                                do {
+                                    let st = try await CoreBridge.shared.run(
+                                        ["tls", enable ? "install" : "uninstall"],
+                                        as: TlsHelperStatus.self
+                                    )
+                                    tlsHelperEnabled = st.installed
+                                } catch {
+                                    tlsError = error.localizedDescription
+                                }
+                                tlsBusy = false
+                            }
+                        }
+                    ),
+                    isDisabled: tlsBusy
+                )
+                if let tlsError {
+                    Text(tlsError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                SettingsToggleRow(
+                    title: L10n.t("Yerel ağ (LAN) erişimi (0.0.0.0)", en: "Local network (LAN) access (0.0.0.0)"),
+                    subtitle: L10n.t("Kapalıyken servisler yalnızca 127.0.0.1 üzerinden erişilebilir.", en: "When off, services bind strictly to 127.0.0.1."),
                     symbol: "wifi",
                     tint: .teal,
                     isOn: Binding(
@@ -263,6 +324,9 @@ private struct NetworkAndDockerTab: View {
             if let p80 = try? await CoreBridge.shared.run(["port80-helper", "status"], as: Port80HelperStatus.self) {
                 port80HelperEnabled = p80.installed
                 port80Outdated = p80.outdated ?? false
+            }
+            if let tls = try? await CoreBridge.shared.run(["tls", "status"], as: TlsHelperStatus.self) {
+                tlsHelperEnabled = tls.installed
             }
         }
     }

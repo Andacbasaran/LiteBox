@@ -19,7 +19,7 @@ jobs:
         working-directory: core
         run: |
           cargo test
-          cargo clippy --all-targets
+          cargo clippy --all-targets -- -D warnings
 
       - name: Build Rust core
         working-directory: core
@@ -31,6 +31,8 @@ jobs:
           ./target/release/litebox --help
           ./target/release/litebox --json detect
 
-      - name: Build SwiftUI macOS app
+      - name: Run Swift unit tests & build macOS app
         working-directory: macos
-        run: swift build -c release
+        run: |
+          swift test
+          swift build -c release

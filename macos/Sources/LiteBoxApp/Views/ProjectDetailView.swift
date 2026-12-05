@@ -6,6 +6,14 @@ enum ProjectDetailTab: String, CaseIterable {
     case services = "Servisler"
     case logs = "Günlükler"
     case envAndDb = "Ortam & Veritabanı"
+
+    var label: String {
+        switch self {
+        case .services: return L10n.t("Servisler", en: "Services")
+        case .logs: return L10n.t("Günlükler", en: "Logs")
+        case .envAndDb: return L10n.t("Ortam & Veritabanı", en: "Env & Database")
+        }
+    }
 }
 
 struct ProjectDetailView: View {
@@ -14,6 +22,14 @@ struct ProjectDetailView: View {
     @State private var confirmDelete = false
     @State private var activeTab: ProjectDetailTab = .services
     @State private var logSearch: String = ""
+    @State private var selectedDbEngine: String = "mysql"
+
+    private var activeDbEngine: String {
+        if project.config.mysql.enabled && project.config.postgres.enabled {
+            return selectedDbEngine
+        }
+        return project.config.mysql.enabled ? "mysql" : "postgres"
+    }
 
     private var isRunning: Bool { project.running_services > 0 }
     private var enabledServices: [ServiceStatus] {
@@ -63,7 +79,7 @@ struct ProjectDetailView: View {
                     // Segmented Tab Bar
                     Picker("", selection: $activeTab) {
                         ForEach(ProjectDetailTab.allCases, id: \.self) { tab in
-                            Text(tab.rawValue).tag(tab)
+                            Text(tab.label).tag(tab)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -515,15 +531,24 @@ struct ProjectDetailView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Veritabanı Yedekleme ve İçe Aktarma")
                                 .font(.headline)
-                            Text("Çalışan \(project.config.mysql.enabled ? "MySQL" : "PostgreSQL") veritabanından tek tıkla .sql yedeği alın veya mevcut bir .sql dosyasını aktarın.")
+                            Text("Çalışan \(activeDbEngine == "postgres" ? "PostgreSQL" : "MySQL") veritabanından tek tıkla .sql yedeği alın veya mevcut bir .sql dosyasını aktarın.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
+                        if project.config.mysql.enabled && project.config.postgres.enabled {
+                            Picker("", selection: $selectedDbEngine) {
+                                Text("MySQL").tag("mysql")
+                                Text("PostgreSQL").tag("postgres")
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .frame(width: 170)
+                        }
                     }
                     HStack(spacing: 10) {
                         Button {
-                            appState.dumpDatabase(project: project, compressed: false)
+                            appState.dumpDatabase(project: project, compressed: false, engine: activeDbEngine)
                         } label: {
                             Label("SQL Yedeği (.sql)", systemImage: "square.and.arrow.up")
                         }
@@ -531,14 +556,14 @@ struct ProjectDetailView: View {
                         .disabled(appState.isBusy || !isRunning)
 
                         Button {
-                            appState.dumpDatabase(project: project, compressed: true)
+                            appState.dumpDatabase(project: project, compressed: true, engine: activeDbEngine)
                         } label: {
                             Label("Sıkıştırılmış (.sql.gz)", systemImage: "archivebox")
                         }
                         .disabled(appState.isBusy || !isRunning)
 
                         Button {
-                            appState.importDatabase(project: project)
+                            appState.importDatabase(project: project, engine: activeDbEngine)
                         } label: {
                             Label("İçe Aktar (.sql / .gz)", systemImage: "square.and.arrow.down")
                         }

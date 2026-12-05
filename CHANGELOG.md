@@ -2,6 +2,23 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.8] - 2026-12-05
+
+### Added
+- **Local HTTPS / TLS (`.test` on Port 443):** Built-in `rustls` SNI/Host-aware TLS reverse proxy (`litebox tls status|install|uninstall`), automatic `mkcert` or local OpenSSL Root CA + Keychain trust setup, and 1-click Settings toggle.
+- **Bilingual English & Turkish UI (EN / TR):** Added `Localization.swift` with automatic system language detection and a live Language picker in Settings → General.
+- **Dual-Database Backup/Restore Selection (`--engine mysql|postgres`):** Choose between MySQL and PostgreSQL when dumping or importing `.sql` / `.sql.gz` files on projects running both engines.
+- **Multi-Version Database Detection & PostgreSQL Config:** Lists all installed MySQL/MariaDB and PostgreSQL versions in Runtimes, plus PostgreSQL version & password support.
+- **Real-Time Log Watching (`kqueue`):** Replaced 3-second polling in live log tailing with `DispatchSourceFileSystemObject` file watching.
+- **Swift Unit Tests (`LiteBoxAppTests`) & Expanded CI/Release Matrix:** Added XCTest coverage for `UpdateManager` & JSON models, enforced `cargo clippy -- -D warnings` + `swift test` in CI, and added `x86_64` + `arm64` matrix builds with combined `SHA256SUMS.txt` in Releases.
+- **Detailed Benchmark & Docker Capability Matrix:** Updated `README.md`, `README.tr.md`, and `website/index.html` with full Apple Silicon benchmarks and a transparent "What LiteBox Can vs. Cannot Do" guide.
+
+### Improved & Fixed
+- **Mandatory SHA256 & Rollback-Safe Auto-Updater:** Enforced `SHA256SUMS.txt` verification (fail-closed), streaming SHA256 hashing, architecture-matched `.zip` selection, and rollback-safe app swapping.
+- **Command Timeouts & Overlap Guard:** Added configurable timeouts to `CoreBridge` and an in-flight guard on `AppState.refreshStatus()`.
+- **Safe Default Network Binding:** Defaulted `allow_lan_access` to `false` (`127.0.0.1` only) and respected `bind_host()` in Port 80 / Port 443 LaunchDaemons.
+- **Automatic Version Sync & Modular Core:** Derived `Info.plist` version directly from `Cargo.toml` / `$VERSION` in `build-app.sh` and split `core/src/services.rs` into `services/{mod,runtime,proxy,db_io}.rs`.
+
 ## [0.6.7] - 2026-12-05
 
 ### Changed

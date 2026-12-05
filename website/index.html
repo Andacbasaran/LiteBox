@@ -1356,6 +1356,18 @@
               <td class="v-good">&lt; 1 sn</td>
             </tr>
             <tr>
+              <th scope="row" data-i18n="r_io">Dosya I/O (bind mount)</th>
+              <td class="v-bad">VirtioFS / FUSE</td>
+              <td class="v-mid">Özel Linux FS</td>
+              <td class="v-good">Native APFS (%0 yük)</td>
+            </tr>
+            <tr>
+              <th scope="row" data-i18n="r_https">Yerel .test &amp; HTTPS</th>
+              <td class="v-bad">Manuel Traefik/Nginx</td>
+              <td class="v-good">Yerleşik</td>
+              <td class="v-good">Port 80 + 443 (rustls)</td>
+            </tr>
+            <tr>
               <th scope="row" data-i18n="r_iso">Veri izolasyonu</th>
               <td class="v-mid">Virtual disk (.raw)</td>
               <td class="v-mid">Linux VM volume</td>
@@ -1363,6 +1375,31 @@
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <!-- Docker vs LiteBox Capability Matrix -->
+      <div class="bento-grid" style="margin-top:24px;">
+        <article class="bento-card">
+          <div class="bento-eyebrow" style="color:var(--green);" data-i18n="cap_yes_e">SIFIR VM İLE YAPILABİLENLER</div>
+          <h3 data-i18n="cap_yes_h">LiteBox nelerin yerini tamamen alır?</h3>
+          <ul style="margin:12px 0 0; padding-left:18px; color:var(--label-2); font-size:0.9rem; line-height:1.65;">
+            <li data-i18n="cap_y1">PHP 8.1–8.4 (8-worker + OPcache), MySQL 8.0/8.4/9.x, MariaDB, PostgreSQL 14–17, Redis, Mailpit &amp; phpMyAdmin</li>
+            <li data-i18n="cap_y2">Yerel .test alan adları + Port 443 HTTPS (mkcert veya otomatik yerel OpenSSL CA)</li>
+            <li data-i18n="cap_y3">Docker &amp; Compose CLI uyumluluğu (docker compose up/down/exec/logs, docker ps/run/cp/stats)</li>
+            <li data-i18n="cap_y4">Proje bazlı arka plan worker'ları (Vite, Laravel queue:work, scheduler) ve anlık kqueue logları</li>
+            <li data-i18n="cap_y5">Tek tıkla .sql / .sql.gz yedekleme, geri yükleme ve Docker/OrbStack'tan canlı geçiş</li>
+          </ul>
+        </article>
+        <article class="bento-card">
+          <div class="bento-eyebrow" style="color:var(--orange);" data-i18n="cap_no_e">TAM DOCKER / ORBSTACK GEREKTİRENLER</div>
+          <h3 data-i18n="cap_no_h">LiteBox ile neler yapılamaz?</h3>
+          <ul style="margin:12px 0 0; padding-left:18px; color:var(--label-2); font-size:0.9rem; line-height:1.65;">
+            <li data-i18n="cap_n1">Özel Dockerfile derleme (docker build) ve OCI registry'ye imaj gönderme (docker push)</li>
+            <li data-i18n="cap_n2">Desteklenmeyen Linux konteyner servisleri (Kafka, Elasticsearch, MongoDB, RabbitMQ, GPU/CUDA)</li>
+            <li data-i18n="cap_n3">Linux çekirdek izolasyonu (namespaces, cgroups, iptables) ve linux/amd64 QEMU/Rosetta emülasyonu</li>
+            <li data-i18n="cap_n4">Kubernetes (kind, k3d, minikube), Docker Swarm ve Linux dağıtım birebirliği (Alpine/Debian) testleri</li>
+          </ul>
+        </article>
       </div>
     </section>
 
@@ -1447,8 +1484,19 @@
         tp2_h: "Mevcut docker-compose.yml ile uyumlu", tp2_p: "Laravel Sail, Symfony veya özel compose dosyalarınızdaki PHP sürümünü ve servisleri okuyup proje klasörünü kirletmeden kaydeder.",
         tp3_h: "Çalışan konteynerlerden 1 tıkla geçiş", tp3_p: "Docker Desktop veya OrbStack açıkken tarayın; portlar korunur, veritabanı ve .env uyarlanır, VM kapatılır.",
         cmp_h: "Rakamlar ortada.", cmp_p: "Apple Silicon Mac üzerinde ölçülen gerçek kaynak tüketimi.", cmp_cap: "macOS üzerinde PHP + MySQL geliştirme ortamı karşılaştırması",
-        col_m: "Ölçüm", r_idle: "Boşta RAM", r_active: "PHP + MySQL aktif", r_size: "Uygulama boyutu", r_boot: "Başlatma süresi", r_iso: "Veri izolasyonu",
-        inst_h: "Homebrew ile saniyeler içinde kurun.", inst_p: "Tek komutla hem LiteBox.app hem de terminaldeki litebox CLI'ını Gatekeeper uyarısı olmadan yükleyin.",
+        col_m: "Ölçüm", r_idle: "Boşta RAM", r_active: "PHP + MySQL aktif", r_size: "Uygulama boyutu", r_boot: "Başlatma süresi", r_io: "Dosya I/O (bind mount)", r_https: "Yerel .test & HTTPS", r_iso: "Veri izolasyonu",
+        cap_yes_e: "SIFIR VM İLE YAPILABİLENLER", cap_yes_h: "LiteBox nelerin yerini tamamen alır?",
+        cap_y1: "PHP 8.1–8.4 (8-worker + OPcache), MySQL 8.0/8.4/9.x, MariaDB, PostgreSQL 14–17, Redis, Mailpit & phpMyAdmin",
+        cap_y2: "Yerel .test alan adları + Port 443 HTTPS (mkcert veya otomatik yerel OpenSSL CA)",
+        cap_y3: "Docker & Compose CLI uyumluluğu (docker compose up/down/exec/logs, docker ps/run/cp/stats)",
+        cap_y4: "Proje bazlı arka plan worker'ları (Vite, Laravel queue:work, scheduler) ve anlık kqueue logları",
+        cap_y5: "Tek tıkla .sql / .sql.gz yedekleme, geri yükleme ve Docker/OrbStack'tan canlı geçiş",
+        cap_no_e: "TAM DOCKER / ORBSTACK GEREKTİRENLER", cap_no_h: "LiteBox ile neler yapılamaz?",
+        cap_n1: "Özel Dockerfile derleme (docker build) ve OCI registry'ye imaj gönderme (docker push)",
+        cap_n2: "Desteklenmeyen Linux konteyner servisleri (Kafka, Elasticsearch, MongoDB, RabbitMQ, GPU/CUDA)",
+        cap_n3: "Linux çekirdek izolasyonu (namespaces, cgroups, iptables) ve linux/amd64 QEMU/Rosetta emülasyonu",
+        cap_n4: "Kubernetes (kind, k3d, minikube), Docker Swarm ve Linux dağıtım birebirliği (Alpine/Debian) testleri",
+        inst_h: "Homebrew ile saniyeler içinde kurun.", inst_p: "Tek komutla hem LiteBox.app hem de terminaldeki litebox CLI'ını yükleyin.",
         step_hl: [
           "✓ nginx + php-fpm eşlendi · Port 80 birebir korunur",
           "✓ mysqldump alındı · DB_HOST=mysql → 127.0.0.1 güncellendi",
@@ -1486,8 +1534,19 @@
         tp2_h: "Works with existing docker-compose.yml", tp2_p: "Parses Laravel Sail, Symfony, and custom compose files without leaving a single extra file in your repository.",
         tp3_h: "1-click migration from live containers", tp3_p: "Scan while Docker Desktop or OrbStack is running — LiteBox preserves ports, migrates databases, updates .env, and quits the VM.",
         cmp_h: "The numbers speak.", cmp_p: "Real RSS memory measured on Apple Silicon macOS.", cmp_cap: "PHP + MySQL dev stack resource comparison on macOS",
-        col_m: "Metric", r_idle: "Idle RAM", r_active: "PHP + MySQL active", r_size: "App size", r_boot: "Startup time", r_iso: "Data isolation",
-        inst_h: "Install in seconds via Homebrew.", inst_p: "Install both LiteBox.app and the litebox CLI in one command with no macOS Gatekeeper warning.",
+        col_m: "Metric", r_idle: "Idle RAM", r_active: "PHP + MySQL active", r_size: "App size", r_boot: "Startup time", r_io: "File I/O (bind mount)", r_https: "Local .test & HTTPS", r_iso: "Data isolation",
+        cap_yes_e: "WHAT WORKS WITH ZERO VM", cap_yes_h: "What LiteBox replaces completely",
+        cap_y1: "PHP 8.1–8.4 (8-worker + OPcache), MySQL 8.0/8.4/9.x, MariaDB, PostgreSQL 14–17, Redis, Mailpit & phpMyAdmin",
+        cap_y2: "Local .test domains + Port 443 HTTPS (mkcert or auto-generated local OpenSSL CA)",
+        cap_y3: "Docker & Compose CLI compatibility (docker compose up/down/exec/logs, docker ps/run/cp/stats)",
+        cap_y4: "Per-project background workers (Vite, Laravel queue:work, schedulers) & real-time kqueue logs",
+        cap_y5: "1-click .sql / .sql.gz backup/restore and live migration from Docker Desktop / OrbStack",
+        cap_no_e: "REQUIRES FULL DOCKER / ORBSTACK", cap_no_h: "What LiteBox cannot do",
+        cap_n1: "Custom Dockerfile builds (docker build) and pushing OCI images (docker push)",
+        cap_n2: "Arbitrary Linux container services not natively managed (Kafka, Elasticsearch, MongoDB, RabbitMQ, GPU/CUDA)",
+        cap_n3: "Linux kernel isolation (namespaces, cgroups, iptables) or linux/amd64 QEMU/Rosetta emulation",
+        cap_n4: "Kubernetes (kind, k3d, minikube), Docker Swarm, and Linux distro parity (Alpine/Debian) testing",
+        inst_h: "Install in seconds via Homebrew.", inst_p: "Install both LiteBox.app and the litebox CLI in one command.",
         step_hl: [
           "✓ nginx + php-fpm paired · Port 80 preserved verbatim",
           "✓ mysqldump ready · DB_HOST=mysql → 127.0.0.1 updated",

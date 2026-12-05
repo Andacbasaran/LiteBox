@@ -86,6 +86,10 @@ pub struct PostgresConfig {
     pub database: String,
     #[serde(default = "default_pg_user")]
     pub user: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 fn default_pg_shared_buffers() -> String {
@@ -104,6 +108,8 @@ impl Default for PostgresConfig {
             shared_buffers: default_pg_shared_buffers(),
             database: default_db_name(),
             user: default_pg_user(),
+            version: None,
+            password: None,
         }
     }
 }
@@ -174,20 +180,12 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GlobalSettings {
-    /// Defaults to true (0.0.0.0) so Docker-style LAN/IP connections work out of the box.
-    /// Can be disabled in Settings to restrict PHP, MySQL, and Redis to 127.0.0.1 only.
-    #[serde(default = "default_true")]
+    /// Defaults to false (127.0.0.1) so unauthenticated dev databases/services are never
+    /// accidentally exposed on public Wi-Fi. Users can opt-in to 0.0.0.0 LAN access in Settings.
+    #[serde(default)]
     pub allow_lan_access: bool,
-}
-
-impl Default for GlobalSettings {
-    fn default() -> Self {
-        Self {
-            allow_lan_access: true,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -619,5 +617,13 @@ mod tests {
         assert_eq!(normalize_domain("myapp"), Some("myapp.test".to_string()));
         assert_eq!(normalize_domain("https://Shop.TEST/admin"), Some("shop.test".to_string()));
         assert_eq!(normalize_domain("   "), None);
+    }
+
+    #[test]
+    fn test_global_settings_safe_default() {
+        let defaults = GlobalSettings::default();
+        assert!(!defaults.allow_lan_access);
+        let parsed: GlobalSettings = serde_json::from_str("{}").unwrap();
+        assert!(!parsed.allow_lan_access);
     }
 }

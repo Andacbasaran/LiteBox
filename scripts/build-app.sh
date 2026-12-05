@@ -4,6 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
+# Derive version from argument or core/Cargo.toml so Info.plist never drifts
+CARGO_VERSION="$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' "$ROOT_DIR/core/Cargo.toml")"
+APP_VERSION="${1:-${CARGO_VERSION:-0.6.7}}"
+BUILD_NUMBER="$(git -C "$ROOT_DIR" rev-list --count HEAD 2>/dev/null || echo 1)"
+
+echo "==> Building LiteBox v${APP_VERSION} (build ${BUILD_NUMBER})..."
 echo "==> 1/3 Building Rust core (litebox)..."
 (cd "$ROOT_DIR/core" && cargo build --release)
 
@@ -23,13 +29,18 @@ chmod +x "$APP_DIR/Contents/MacOS/LiteBoxApp" "$APP_DIR/Contents/Resources/liteb
 "$ROOT_DIR/scripts/make-icon.sh"
 cp "$ROOT_DIR/macos/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
-cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+cat > "$APP_DIR/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>tr</string>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>tr</string>
+    </array>
     <key>CFBundleExecutable</key>
     <string>LiteBoxApp</string>
     <key>CFBundleIdentifier</key>
@@ -43,9 +54,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.6.7</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>${BUILD_NUMBER}</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSApplicationCategoryType</key>

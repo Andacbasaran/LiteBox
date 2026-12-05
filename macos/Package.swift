@@ -13,6 +13,11 @@ let package = Package(
         .executableTarget(
             name: "LiteBoxApp",
             path: "Sources/LiteBoxApp"
+        ),
+        .testTarget(
+            name: "LiteBoxAppTests",
+            dependencies: ["LiteBoxApp"],
+            path: "Tests/LiteBoxAppTests"
         )
     ]
 )

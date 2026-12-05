@@ -16,13 +16,38 @@ On macOS, Docker Desktop runs a persistent Linux virtual machine that routinely 
 
 **LiteBox** combines a tiny **Rust core engine** (`litebox` CLI) with a **Native SwiftUI macOS App + Menu Bar** to run Homebrew binaries in **per-project SSD-isolated directories** (`~/.litebox/projects/<project>`) — leaving **zero extra files** (`litebox.toml`, backups, etc.) in your project's git repository:
 
-| Metric | Docker Desktop (macOS) | OrbStack | LiteBox (Native Rust + SwiftUI) |
+| Metric (Apple Silicon M-series, macOS 14/15) | Docker Desktop (macOS) | OrbStack | LiteBox (Native Rust + SwiftUI) |
 |---|---|---|---|
-| **Idle RAM (stopped)** | 2,000 – 4,000+ MB (VM) | 300 – 800 MB | **0 MB** |
-| **PHP + MySQL active** | 3,000 – 6,000+ MB | 800 – 1,500 MB | **~150 – 220 MB** |
-| **Startup time** | 15 – 40s (VM boot) | 2 – 4s | **< 1 second** |
+| **Idle RAM (all projects stopped)** | 2,000 – 4,000+ MB (Linux VM) | 300 – 800 MB | **0 MB** |
+| **Active RAM (PHP + MySQL 8 + Redis)** | 3,000 – 6,000+ MB | 800 – 1,500 MB | **~150 – 220 MB** |
+| **Cold start (from stopped)** | 15 – 40s (VM boot) | 2 – 4s | **< 1 second** |
+| **Warm project restart** | 4 – 10s | 1.5 – 3s | **~0.4 seconds** |
+| **File I/O (Laravel/Composer bind mount)** | Slow (VirtioFS / gRPC-FUSE overhead) | Fast (custom FS) | **Native APFS (0% overhead)** |
+| **PHP Concurrency & Caching** | Container-dependent | Container-dependent | **8-worker PHP + OPcache CLI** |
+| **Local `.test` HTTP & HTTPS (TLS)** | Manual Traefik/Nginx + certs | Built-in | **Built-in Port 80 + Port 443 (`rustls` + `mkcert`/CA)** |
 | **Data isolation** | Virtual disk image (`.raw`) | Linux VM volume | **Per-project SSD folders** (`~/.litebox`) |
-| **UI overhead** | Electron (~250 MB) | Native | **Native SwiftUI (~20 MB)** |
+| **App size & UI overhead** | ~600 MB (Electron ~250 MB RAM) | ~180 MB (Native) | **~3 MB (Native SwiftUI ~20 MB RAM)** |
+
+---
+
+## LiteBox vs. Full Docker: What Can & Cannot Be Done?
+
+LiteBox is **not** a Linux VM or OCI container runtime — it is a purpose-built native macOS engine for web & database stacks. Here is an honest breakdown so you know when LiteBox replaces Docker completely and when you still need Docker/OrbStack:
+
+### ✅ What LiteBox CAN Do (Zero VM)
+- **Web & Database Stacks:** Run **PHP (8.1–8.4)**, **MySQL (8.0 / 8.4 / 9.x / MariaDB)**, **PostgreSQL (14–17)**, **Redis**, **Mailpit**, and **phpMyAdmin** natively via Homebrew with per-project data & port isolation.
+- **Background Workers:** Run project-scoped processes like Vite (`npm run dev`), Laravel `queue:work`, Horizon, or schedulers with live RAM telemetry and per-worker logs.
+- **Local Domains & HTTPS:** Automatic `.test` routing over Port 80 and Port 443 (`https://myapp.test`) using `rustls` + `mkcert` (or auto-generated local OpenSSL CA).
+- **Docker & Compose CLI Compatibility (`docker-compat`):** Drop-in `~/.litebox/bin/docker` & `docker-compose` shims supporting `compose up/down/start/stop/restart/ps/logs/exec/run/config/rm` and `docker ps/run/start/stop/restart/logs/exec/cp/stats/top/port/inspect/rm/rmi/images/volume/network/system df|prune` — ideal for AI coding agents (Cursor, Claude Code, Antigravity) and existing project scripts.
+- **1-Click SQL Backup/Restore & Migration:** Stream `.sql` / `.sql.gz` dumps & imports (with `--engine mysql|postgres` for dual-DB projects) and migrate live Docker/OrbStack containers in 1 click.
+
+### ❌ What LiteBox CANNOT Do (Requires Docker Desktop / OrbStack / Colima)
+- **Custom `Dockerfile` Builds & Image Publishing:** `docker build`, `docker push`, multi-stage Linux image builds, and OCI registry workflows.
+- **Arbitrary Linux Containers & Non-Web Services:** Running Linux-only binaries or containerized services not natively managed by LiteBox (e.g., Kafka, Elasticsearch, MongoDB, RabbitMQ, Go/Rust/Python Linux containers, GPU/CUDA workloads).
+- **Linux Kernel Isolation & Emulation:** Linux namespaces, cgroups, `iptables`/custom overlay networks, or `linux/amd64` emulation via Rosetta/QEMU.
+- **Orchestration:** Kubernetes (`kind`, `k3d`, `minikube`), Docker Swarm, or production container parity testing against a specific Linux distro (e.g., Alpine/Debian `musl`/`glibc` quirks).
+
+> **Rule of thumb:** If your daily work is **PHP / Laravel / CodeIgniter / WordPress / Symfony + MySQL / PostgreSQL / Redis + Node/Vite workers**, LiteBox replaces Docker Desktop at ~5% of the RAM. If you build/ship Linux container images or run custom Linux microservices, keep OrbStack or Colima alongside LiteBox.
 
 ---
 
@@ -47,11 +72,12 @@ Switch from Docker Desktop or OrbStack without port collisions, broken `.env` ho
 
 ## Features
 
-- **Native SwiftUI App & Menu Bar:** Overview dashboard, sidebar project search with quick Start/Stop hover buttons, live Swift Charts memory graph, tabbed project detail view, and clickable Menu Bar controls.
-- **High-Performance Rust Core (`litebox`):** Single-pass `/bin/ps` telemetry, 30-second cached SSD size tracking, instant `TcpListener` port conflict checks, and graceful `SIGTERM` shutdown.
-- **Multi-Worker PHP & PECL Extensions:** Runs PHP with `PHP_CLI_SERVER_WORKERS=4`, an Nginx-compatible `router.php`, and preserves Homebrew's `php.ini` + PECL extensions (`redis`, `imagick`, etc.).
-- **1-Click SQL Backup/Restore & Auto-Fix Ports:** Dump or import `.sql` files for MySQL/PostgreSQL (`litebox db-dump` / `litebox db-import`) and resolve port conflicts (`litebox fix-ports`) from the GUI or CLI.
-- **Live Log Search & Auto-Refresh:** Filter service logs by keyword, toggle live tailing, or copy logs in one click.
+- **Native SwiftUI App & Menu Bar (EN / TR):** Overview dashboard, sidebar project search with quick Start/Stop hover buttons, live Swift Charts memory graph, tabbed project detail view, bilingual English/Turkish UI, and optional Menu Bar icon.
+- **High-Performance Rust Core (`litebox`):** Single-pass `/bin/ps` telemetry, 30-second cached SSD size tracking, instant `TcpListener` port conflict checks, `kqueue` real-time log watching, and graceful `SIGTERM` shutdown.
+- **8-Worker PHP + OPcache & PECL Extensions:** Runs PHP with `PHP_CLI_SERVER_WORKERS=8`, `opcache.enable_cli=1`, an Nginx-compatible `router.php`, and preserves Homebrew's `php.ini` + PECL extensions (`redis`, `imagick`, `xdebug`, etc.).
+- **Local HTTPS / TLS (`.test` on Port 443):** Built-in `rustls` SNI/Host-aware TLS reverse proxy (`litebox tls install`) with `mkcert` or automatic local OpenSSL CA generation.
+- **1-Click SQL Backup/Restore & Auto-Fix Ports:** Streaming `.sql` / `.sql.gz` dump & import for MySQL/PostgreSQL (`litebox db-dump --engine mysql|postgres`) and 1-click port conflict resolution (`litebox fix-ports`).
+- **Safe Network Defaults:** Services bind to `127.0.0.1` by default (safe on public Wi-Fi), with an optional LAN (`0.0.0.0`) toggle in Settings.
 
 ---
 
@@ -63,7 +89,12 @@ Switch from Docker Desktop or OrbStack without port collisions, broken `.env` ho
 brew install --cask andacbasaran/tap/litebox
 ```
 
-This installs both **`LiteBox.app`** (in `/Applications`) and the **`litebox`** CLI in your `PATH`, with no macOS Gatekeeper warning.
+This installs both **`LiteBox.app`** (in `/Applications`) and the **`litebox`** CLI in your `PATH`.
+
+> **Note on macOS Gatekeeper:** LiteBox is currently open-source and ad-hoc signed. If macOS displays a Gatekeeper warning on first launch, run:
+> ```bash
+> xattr -dr com.apple.quarantine /Applications/LiteBox.app
+> ```
 
 ### CLI Usage
 

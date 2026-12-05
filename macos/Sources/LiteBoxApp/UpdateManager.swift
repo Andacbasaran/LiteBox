@@ -38,7 +38,7 @@ final class UpdateManager: ObservableObject {
     private let repo = "Andacbasaran/LiteBox"
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.7"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.8"
     }
 
     init() {
@@ -55,7 +55,7 @@ final class UpdateManager: ObservableObject {
         guard !isChecking && !isInstalling else { return }
         isChecking = true
         lastError = nil
-        if !silent { statusText = "Güncellemeler denetleniyor…" }
+        if !silent { statusText = L10n.t("Güncellemeler denetleniyor…", en: "Checking for updates…") }
         defer { isChecking = false }
 
         do {
@@ -78,7 +78,15 @@ final class UpdateManager: ObservableObject {
             let remoteVersion = release.tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
 
             if Self.isNewer(remote: remoteVersion, current: currentVersion) {
+                #if arch(arm64)
+                let preferredArch = "arm64"
+                #else
+                let preferredArch = "x86_64"
+                #endif
                 let zipAsset = release.assets.first {
+                    let name = $0.name.lowercased()
+                    return name.hasSuffix(".zip") && name.contains("macos") && name.contains(preferredArch)
+                } ?? release.assets.first {
                     $0.name.lowercased().hasSuffix(".zip") && $0.name.lowercased().contains("macos")
                 } ?? release.assets.first { $0.name.lowercased().hasSuffix(".zip") }
 
@@ -97,14 +105,14 @@ final class UpdateManager: ObservableObject {
                         sha256SumsURL: sumsURL,
                         htmlURL: htmlURL
                     )
-                    statusText = "Yeni sürüm hazır: v\(remoteVersion)"
+                    statusText = L10n.t("Yeni sürüm hazır: v\(remoteVersion)", en: "Update available: v\(remoteVersion)")
                 } else if !silent {
-                    statusText = "v\(remoteVersion) bulundu ancak .zip paketi henüz yüklenmemiş."
+                    statusText = L10n.t("v\(remoteVersion) bulundu ancak .zip paketi henüz yüklenmemiş.", en: "v\(remoteVersion) found, but .zip asset is not uploaded yet.")
                 }
             } else {
                 availableUpdate = nil
                 if !silent {
-                    statusText = "LiteBox güncel (v\(currentVersion))."
+                    statusText = L10n.t("LiteBox güncel (v\(currentVersion)).", en: "LiteBox is up to date (v\(currentVersion)).")
                 }
             }
         } catch {
@@ -142,22 +150,41 @@ final class UpdateManager: ObservableObject {
             let zipFile = workDir.appendingPathComponent("update.zip")
             try fm.moveItem(at: tempZip, to: zipFile)
 
-            // Verify SHA256 checksum against release SHA256SUMS.txt if published
-            if let sumsURL = update.sha256SumsURL {
-                statusText = "SHA256 bütünlüğü doğrulanıyor…"
-                let (sumsData, sumsResp) = try await URLSession.shared.data(from: sumsURL)
-                if let http = sumsResp as? HTTPURLResponse, http.statusCode == 200,
-                   let sumsText = String(data: sumsData, encoding: .utf8),
-                   let expectedHash = Self.extractExpectedSHA256(from: sumsText, filename: update.zipName) {
-                    let actualHash = try Self.sha256Hex(of: zipFile)
-                    guard actualHash.lowercased() == expectedHash.lowercased() else {
-                        throw NSError(
-                            domain: "LiteBoxUpdater",
-                            code: 4,
-                            userInfo: [NSLocalizedDescriptionKey: "SHA256 doğrulaması başarısız! İndirilen paket bozuk veya değiştirilmiş olabilir."]
-                        )
-                    }
-                }
+            // Enforce SHA256 checksum verification against release SHA256SUMS.txt
+            guard let sumsURL = update.sha256SumsURL else {
+                throw NSError(
+                    domain: "LiteBoxUpdater",
+                    code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "Bu sürümde SHA256SUMS.txt bulunamadı; güvenlik nedeniyle otomatik kurulum durduruldu."]
+                )
+            }
+            statusText = "SHA256 bütünlüğü doğrulanıyor…"
+            let (sumsData, sumsResp) = try await URLSession.shared.data(from: sumsURL)
+            guard let http = sumsResp as? HTTPURLResponse, http.statusCode == 200,
+                  let sumsText = String(data: sumsData, encoding: .utf8),
+                  let expectedHash = Self.extractExpectedSHA256(from: sumsText, filename: update.zipName) else {
+                throw NSError(
+                    domain: "LiteBoxUpdater",
+                    code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "SHA256SUMS.txt doğrulanamadı veya paket imzası bulunamadı."]
+                )
+            }
+            let actualHash = try Self.sha256Hex(of: zipFile)
+            guard actualHash.lowercased() == expectedHash.lowercased() else {
+                throw NSError(
+                    domain: "LiteBoxUpdater",
+                    code: 4,
+                    userInfo: [NSLocalizedDescriptionKey: "SHA256 doğrulaması başarısız! İndirilen paket bozuk veya değiştirilmiş olabilir."]
+                )
+            }
+
+            let parentDir = bundleURL.deletingLastPathComponent()
+            guard fm.isWritableFile(atPath: parentDir.path) else {
+                throw NSError(
+                    domain: "LiteBoxUpdater",
+                    code: 5,
+                    userInfo: [NSLocalizedDescriptionKey: "\(parentDir.path) klasörüne yazma izni yok. Homebrew ile kurduysanız 'brew upgrade --cask litebox' kullanın."]
+                )
             }
 
             statusText = "Paket açılıyor…"
@@ -189,13 +216,19 @@ final class UpdateManager: ObservableObject {
             let sourcePath = stagedApp.path.replacingOccurrences(of: "'", with: "'\\''")
             let workPath = workDir.path.replacingOccurrences(of: "'", with: "'\\''")
 
+            let backupPath = "\(targetPath).backup.\(pid)"
             let script = """
             #!/bin/sh
+            set -e
             while kill -0 \(pid) 2>/dev/null; do sleep 0.2; done
-            rm -rf '\(targetPath)'
-            mv '\(sourcePath)' '\(targetPath)'
-            xattr -dr com.apple.quarantine '\(targetPath)' 2>/dev/null || true
-            open '\(targetPath)'
+            mv '\(targetPath)' '\(backupPath)'
+            if mv '\(sourcePath)' '\(targetPath)'; then
+                rm -rf '\(backupPath)'
+                xattr -dr com.apple.quarantine '\(targetPath)' 2>/dev/null || true
+                open '\(targetPath)'
+            else
+                mv '\(backupPath)' '\(targetPath)' 2>/dev/null || true
+            fi
             rm -rf '\(workPath)'
             """
             try script.write(to: scriptPath, atomically: true, encoding: .utf8)
@@ -214,13 +247,20 @@ final class UpdateManager: ObservableObject {
         }
     }
 
-    static func sha256Hex(of fileURL: URL) throws -> String {
-        let data = try Data(contentsOf: fileURL)
-        let digest = SHA256.hash(data: data)
+    nonisolated static func sha256Hex(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize()
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    static func extractExpectedSHA256(from sumsText: String, filename: String) -> String? {
+    nonisolated static func extractExpectedSHA256(from sumsText: String, filename: String) -> String? {
         for line in sumsText.components(separatedBy: .newlines) {
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { continue }
@@ -235,7 +275,7 @@ final class UpdateManager: ObservableObject {
         return nil
     }
 
-    static func isNewer(remote: String, current: String) -> Bool {
+    nonisolated static func isNewer(remote: String, current: String) -> Bool {
         let r = remote.split(separator: ".").compactMap { Int($0) }
         let c = current.split(separator: ".").compactMap { Int($0) }
         let count = max(r.count, c.count)

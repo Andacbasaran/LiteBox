@@ -14,25 +14,61 @@ permissions:
   contents: write
 
 jobs:
-  release-macos:
-    runs-on: macos-15
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-13
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Package macOS DMG and ZIP
+      - name: Package macOS DMG and ZIP (${{ matrix.arch }})
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.tag }}"
+            VERSION="${VERSION#v}"
+          fi
           chmod +x scripts/build-app.sh scripts/package-release.sh
           ./scripts/package-release.sh "$VERSION"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: litebox-${{ matrix.arch }}
+          path: |
+            dist/LiteBox-*.dmg
+            dist/LiteBox-*.zip
+
+  publish-release:
+    needs: build-macos
+    runs-on: macos-15
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          shasum -a 256 LiteBox-*.dmg LiteBox-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/LiteBox-*.dmg
-            dist/LiteBox-*.zip
-            dist/SHA256SUMS.txt
+            release-assets/LiteBox-*.dmg
+            release-assets/LiteBox-*.zip
+            release-assets/SHA256SUMS.txt
           generate_release_notes: true
