@@ -4,6 +4,7 @@ import SwiftUI
 struct LiteBoxApp: App {
     @StateObject private var appState = AppState()
     @StateObject private var updater = UpdateManager()
+    @AppStorage("showMenuBarIcon") private var showMenuBarIcon: Bool = true
 
     var body: some Scene {
         Window("LiteBox", id: "main") {
@@ -52,7 +53,7 @@ struct LiteBoxApp: App {
             }
         }
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $showMenuBarIcon) {
             MenuBarView()
                 .environmentObject(appState)
                 .environmentObject(updater)

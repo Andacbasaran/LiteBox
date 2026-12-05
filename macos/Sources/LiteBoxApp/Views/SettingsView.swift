@@ -18,6 +18,7 @@ struct GeneralSettingsView: View {
     @EnvironmentObject var updater: UpdateManager
     @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @AppStorage("stopServicesOnQuit") private var stopServicesOnQuit = false
+    @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
@@ -54,6 +55,7 @@ struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+                Toggle("macOS üst menü çubuğunda göster", isOn: $showMenuBarIcon)
                 Toggle("LiteBox kapatılırken tüm servisleri durdur", isOn: $stopServicesOnQuit)
             } footer: {
                 Text("LiteBox menü çubuğunda bekler; projeler siz başlatana kadar bellek kullanmaz.")
