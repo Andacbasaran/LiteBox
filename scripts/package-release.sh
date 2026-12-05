@@ -3,15 +3,15 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 CARGO_VERSION="$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' "$ROOT_DIR/core/Cargo.toml")"
-VERSION="${1:-${CARGO_VERSION:-0.6.7}}"
-ARCH="$(uname -m)"
+VERSION="${1:-${CARGO_VERSION:-0.6.8}}"
+ARCH="${2:-$(uname -m)}"
 if [ "$ARCH" = "arm64" ]; then
   ARCH_LABEL="arm64"
 else
   ARCH_LABEL="x86_64"
 fi
 
-"$ROOT_DIR/scripts/build-app.sh" "$VERSION"
+"$ROOT_DIR/scripts/build-app.sh" "$VERSION" "$ARCH_LABEL"
 
 DIST_DIR="$ROOT_DIR/dist"
 APP_PATH="$DIST_DIR/LiteBox.app"

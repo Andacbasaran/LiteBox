@@ -19,16 +19,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-13
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+          - arch: arm64
+            rust_target: aarch64-apple-darwin
+          - arch: x86_64
+            rust_target: x86_64-apple-darwin
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
 
       - name: Package macOS DMG and ZIP (${{ matrix.arch }})
         run: |
@@ -38,7 +40,7 @@ jobs:
             VERSION="${VERSION#v}"
           fi
           chmod +x scripts/build-app.sh scripts/package-release.sh
-          ./scripts/package-release.sh "$VERSION"
+          ./scripts/package-release.sh "$VERSION" "${{ matrix.arch }}"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
