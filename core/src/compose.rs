@@ -356,4 +356,33 @@ mod tests {
         assert_eq!(extract_php_version("laravelsail/php82-composer:latest"), "8.2");
         assert_eq!(extract_php_version("nginx:alpine"), "auto");
     }
+
+    #[test]
+    fn test_extract_mysql_version_and_compose_parse() {
+        assert_eq!(extract_mysql_version("bitnami/mysql:8.0.31"), Some("8.0".to_string()));
+        assert_eq!(extract_mysql_version("mysql:8.4"), Some("8.4".to_string()));
+        assert_eq!(extract_mysql_version("mariadb:11"), Some("mariadb".to_string()));
+        assert_eq!(extract_mysql_version("mysql:latest"), None);
+
+        let dir = std::env::temp_dir().join(format!("litebox_compose_test_{}", std::process::id()));
+        let mysql_dir = dir.join("mysql_data");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&mysql_dir).unwrap();
+        let yaml = format!(
+            "services:\n  db:\n    image: bitnami/mysql:8.0.31\n    environment:\n      - MYSQL_ROOT_PASSWORD=secret\n      - MYSQL_DATABASE=shop\n    ports:\n      - \"3399:3306\"\n    volumes:\n      - \"{}:/bitnami/mysql/data\"\n  phpmyadmin:\n    image: phpmyadmin/phpmyadmin:latest\n    ports:\n      - \"8099:80\"\n",
+            mysql_dir.display()
+        );
+        fs::write(dir.join("docker-compose.yml"), yaml).unwrap();
+        let parsed = parse_compose_project(&dir).unwrap();
+        assert!(parsed.mysql.enabled);
+        assert_eq!(parsed.mysql.version.as_deref(), Some("8.0"));
+        assert_eq!(parsed.mysql.root_password.as_deref(), Some("secret"));
+        assert_eq!(parsed.mysql.database, "shop");
+        assert_eq!(
+            parsed.mysql.datadir.as_deref(),
+            Some(mysql_dir.to_string_lossy().as_ref())
+        );
+        assert!(parsed.phpmyadmin.enabled);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

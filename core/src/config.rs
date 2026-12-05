@@ -241,10 +241,19 @@ pub fn load_settings() -> GlobalSettings {
         .unwrap_or_default()
 }
 
+fn atomic_write(path: &Path, content: &str) -> Result<()> {
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    fs::write(&tmp, content)
+        .with_context(|| format!("Failed to write temp file {}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("Failed to commit {}", path.display()))?;
+    Ok(())
+}
+
 pub fn save_settings(settings: &GlobalSettings) -> Result<()> {
     let path = settings_path()?;
     let json = serde_json::to_string_pretty(settings)?;
-    fs::write(&path, json).with_context(|| format!("Failed to write {}", path.display()))?;
+    atomic_write(&path, &json)?;
     Ok(())
 }
 
@@ -407,7 +416,7 @@ pub fn load_registry() -> Result<Registry> {
 pub fn save_registry(reg: &Registry) -> Result<()> {
     let path = registry_path()?;
     let json = serde_json::to_string_pretty(reg)?;
-    fs::write(&path, json).with_context(|| format!("Failed to write {}", path.display()))?;
+    atomic_write(&path, &json)?;
     Ok(())
 }
 

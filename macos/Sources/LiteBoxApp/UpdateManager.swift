@@ -38,7 +38,7 @@ final class UpdateManager: ObservableObject {
     private let repo = "Andacbasaran/LiteBox"
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.5"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.6"
     }
 
     init() {

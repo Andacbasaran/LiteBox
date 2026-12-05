@@ -2,6 +2,17 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.6] - 2026-12-05
+
+### Added
+- **Full Native Docker CLI Coverage:** Added native `docker run` (detached services & one-shot CLI tools), `rm`/`rmi`, `cp`, `stats`, `top`, `port`, `system df/prune`, `volume inspect`, and `compose config/rm` — plus `/usr/local/bin/docker` symlink support with automatic backup/restore so Finder `.command` (`#!/bin/bash`) scripts work seamlessly.
+- **MySQL Bind-Mount Datadir & Multi-Version Support (`8.0` / `8.4` / `9.x` / MariaDB):** Automatically parses `docker-compose.yml` MySQL versions, host bind-mount data directories, and `MYSQL_ROOT_PASSWORD` / `PMA_PASSWORD` credentials.
+
+### Improved & Fixed
+- **3x–5x Faster PHP & MySQL:** Enabled PHP OPcache for CLI server (`opcache.enable_cli=1`, `revalidate_freq=0`), increased PHP concurrency to 8 workers, added MySQL `skip-name-resolve` (eliminating 5-second LAN reverse-DNS delays), and raised `max_connections` to 100.
+- **phpMyAdmin & Backup Credential Sync:** Propagates `MYSQL_ROOT_PASSWORD` / `PMA_PASSWORD` automatically to phpMyAdmin, `db-dump`, and `db-import`.
+- **Atomic Config Persistence:** Uses atomic temp-file + `rename` writes for `registry.json` and `settings.json` to prevent corruption under concurrent CLI/GUI writes.
+
 ## [0.6.5] - 2026-12-05
 
 ### Added

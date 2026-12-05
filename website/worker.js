@@ -9,7 +9,7 @@ import MIGRATION_ARCH_EN_SVG from "./assets/migration-architecture-en.svg";
 
 const SITE_ORIGIN = "https://litebox.andacbasaran.com";
 const GITHUB_REPO = "Andacbasaran/LiteBox";
-const APP_VERSION = "0.6.5";
+const APP_VERSION = "0.6.6";
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
 
 let cachedAssets = null;
