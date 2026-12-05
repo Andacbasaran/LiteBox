@@ -28,6 +28,7 @@ struct MysqlConfig: Codable, Sendable, Hashable {
     var database: String
     var datadir: String?
     var version: String?
+    var root_password: String?
 }
 
 struct PostgresConfig: Codable, Sendable, Hashable {

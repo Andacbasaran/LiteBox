@@ -239,6 +239,14 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
                     mysql.database = db.clone();
                 }
             }
+            if let Some(pw) = env
+                .get("MYSQL_ROOT_PASSWORD")
+                .or_else(|| env.get("MARIADB_ROOT_PASSWORD"))
+            {
+                if !pw.is_empty() && !pw.starts_with('$') {
+                    mysql.root_password = Some(pw.clone());
+                }
+            }
         } else if image.contains("postgres") || key.contains("postgres") || key.contains("pgsql") {
             postgres.enabled = true;
             let preferred = ports.first().copied().unwrap_or(5432);
@@ -272,6 +280,13 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
             let preferred = ports.first().copied().unwrap_or(8080);
             phpmyadmin.port = find_free_port(preferred, &reserved);
             reserved.insert(phpmyadmin.port);
+            if mysql.root_password.is_none() {
+                if let Some(pw) = env.get("PMA_PASSWORD") {
+                    if !pw.is_empty() && !pw.starts_with('$') {
+                        mysql.root_password = Some(pw.clone());
+                    }
+                }
+            }
         } else if image.contains("php")
             || image.contains("laravel")
             || image.contains("nginx")

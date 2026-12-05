@@ -1078,7 +1078,7 @@ fn ensure_phpmyadmin_installed() -> Result<PathBuf> {
         }
     }
 
-    // Dynamic env-aware config.inc.php so each project connects to its own MySQL port
+    // Dynamic env-aware config.inc.php so each project connects to its own MySQL port & credentials
     let cfg_php = r#"<?php
 $cfg['blowfish_secret'] = 'litebox0123456789abcdef0123456789';
 $i = 1;
@@ -1086,8 +1086,8 @@ $cfg['Servers'][$i]['auth_type'] = 'config';
 $cfg['Servers'][$i]['host'] = getenv('LITEBOX_PMA_SOCKET') ? 'localhost' : (getenv('LITEBOX_PMA_HOST') ?: '127.0.0.1');
 $cfg['Servers'][$i]['socket'] = getenv('LITEBOX_PMA_SOCKET') ?: '';
 $cfg['Servers'][$i]['port'] = getenv('LITEBOX_PMA_PORT') ?: '3306';
-$cfg['Servers'][$i]['user'] = 'root';
-$cfg['Servers'][$i]['password'] = '';
+$cfg['Servers'][$i]['user'] = getenv('LITEBOX_PMA_USER') ?: 'root';
+$cfg['Servers'][$i]['password'] = getenv('LITEBOX_PMA_PASSWORD') !== false ? getenv('LITEBOX_PMA_PASSWORD') : '';
 $cfg['Servers'][$i]['AllowNoPassword'] = true;
 $cfg['AllowArbitraryServer'] = true;
 $cfg['TempDir'] = getenv('LITEBOX_PMA_TMP') ?: sys_get_temp_dir();
@@ -1127,6 +1127,7 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     };
 
     let mysql_sock = dirs.mysql_dir.join("mysql.sock");
+    let pma_password = project.mysql.root_password.as_deref().unwrap_or("");
     let mut cmd = Command::new(&php_bin);
     cmd.arg("-S")
         .arg(&addr)
@@ -1135,6 +1136,8 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
         .env("LITEBOX_PMA_HOST", "127.0.0.1")
         .env("LITEBOX_PMA_PORT", mysql_port.to_string())
         .env("LITEBOX_PMA_SOCKET", if project.mysql.enabled { mysql_sock.to_string_lossy().to_string() } else { String::new() })
+        .env("LITEBOX_PMA_USER", "root")
+        .env("LITEBOX_PMA_PASSWORD", pma_password)
         .env("LITEBOX_PMA_TMP", &tmp_dir);
 
     let pid = spawn_detached(cmd, &lfile)?;
@@ -1652,6 +1655,11 @@ pub fn db_dump(project: &ProjectConfig, out_path: &Path) -> Result<String> {
             "--quick",
             &project.mysql.database,
         ]);
+        if let Some(ref pw) = project.mysql.root_password {
+            if !pw.is_empty() {
+                cmd.env("MYSQL_PWD", pw);
+            }
+        }
         let bytes = stream_dump_to_file(cmd, out_path, "MySQL")?;
         return Ok(format!(
             "MySQL '{}' veritabanı yedeklendi ({:.1} KB)",
@@ -1757,6 +1765,11 @@ pub fn db_import(project: &ProjectConfig, sql_path: &Path) -> Result<String> {
             cmd.args(["-h", "127.0.0.1", "-P", &project.mysql.port.to_string()]);
         }
         cmd.args(["-u", "root", &project.mysql.database]);
+        if let Some(ref pw) = project.mysql.root_password {
+            if !pw.is_empty() {
+                cmd.env("MYSQL_PWD", pw);
+            }
+        }
         stream_import_from_file(cmd, sql_path, "MySQL")?;
         return Ok(format!(
             "'{}' MySQL '{}' veritabanına aktarıldı",

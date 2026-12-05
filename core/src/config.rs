@@ -50,6 +50,8 @@ pub struct MysqlConfig {
     pub datadir: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default)]
+    pub root_password: Option<String>,
 }
 
 fn default_mysql_buffer_pool() -> String {
@@ -69,6 +71,7 @@ impl Default for MysqlConfig {
             database: default_db_name(),
             datadir: None,
             version: None,
+            root_password: None,
         }
     }
 }
