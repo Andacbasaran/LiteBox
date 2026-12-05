@@ -238,12 +238,40 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_ram_profile() -> String {
+    "balanced".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalSettings {
     /// Defaults to false (127.0.0.1) so unauthenticated dev databases/services are never
     /// accidentally exposed on public Wi-Fi. Users can opt-in to 0.0.0.0 LAN access in Settings.
     #[serde(default)]
     pub allow_lan_access: bool,
+    /// Global memory profile: "eco", "balanced" (default), or "performance".
+    #[serde(default = "default_ram_profile")]
+    pub ram_profile: String,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            allow_lan_access: false,
+            ram_profile: default_ram_profile(),
+        }
+    }
+}
+
+pub fn normalize_ram_profile(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "eco" | "low" | "ultra-low" => "eco",
+        "performance" | "perf" | "high" => "performance",
+        _ => "balanced",
+    }
+}
+
+pub fn current_ram_profile() -> &'static str {
+    normalize_ram_profile(&load_settings().ram_profile)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,4 +1,7 @@
-use crate::config::{bind_host, ensure_project_dirs, litebox_home, slugify, ProjectConfig, WorkerConfig};
+use crate::config::{
+    bind_host, current_ram_profile, ensure_project_dirs, litebox_home, slugify, ProjectConfig,
+    WorkerConfig,
+};
 use crate::detect::{
     detect_mailpit, detect_meilisearch, detect_minio, detect_postgres, detect_redis,
     find_mysql_client, homebrew_prefix, resolve_mysql_binary, resolve_php_binary,
@@ -183,14 +186,25 @@ require $docroot . '/index.php';
         format!("{}:{}", host, php_port)
     };
 
+    let profile = current_ram_profile();
+    let (php_workers, opcache_mem, opcache_interned) = match profile {
+        "eco" => ("2", "32", "4"),
+        "performance" => ("8", "128", "16"),
+        _ => ("4", "64", "8"),
+    };
+
     let mut cmd = Command::new(&php_bin);
-    cmd.env("PHP_CLI_SERVER_WORKERS", "8")
+    cmd.env("PHP_CLI_SERVER_WORKERS", php_workers)
         .arg("-d")
         .arg(format!("memory_limit={}", project.php.memory_limit))
         .arg("-d")
         .arg("opcache.enable=1")
         .arg("-d")
         .arg("opcache.enable_cli=1")
+        .arg("-d")
+        .arg(format!("opcache.memory_consumption={}", opcache_mem))
+        .arg("-d")
+        .arg(format!("opcache.interned_strings_buffer={}", opcache_interned))
         .arg("-d")
         .arg("opcache.validate_timestamps=1")
         .arg("-d")
@@ -342,6 +356,55 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
     }
 
     let host = bind_host();
+    let profile = current_ram_profile();
+    let is_mariadb = mysqld_bin
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .contains("mariadb");
+    let (
+        effective_pool,
+        log_buf,
+        max_conns,
+        table_open,
+        table_def,
+        tmp_tbl,
+        temptable_ram,
+        thread_cache,
+    ) = match profile {
+        "eco" => {
+            let pool = if project.mysql.buffer_pool_size.eq_ignore_ascii_case("64M") {
+                "32M"
+            } else {
+                project.mysql.buffer_pool_size.as_str()
+            };
+            (pool, "2M", 32, 128, 256, "16M", "16M", 4)
+        }
+        "performance" => (
+            project.mysql.buffer_pool_size.as_str(),
+            "8M",
+            100,
+            400,
+            800,
+            "32M",
+            "64M",
+            8,
+        ),
+        _ => (
+            project.mysql.buffer_pool_size.as_str(),
+            "4M",
+            50,
+            256,
+            400,
+            "24M",
+            "16M",
+            4,
+        ),
+    };
+    let mysql8_tuning = if is_mariadb {
+        String::new()
+    } else {
+        format!("mysqlx=0\ntemptable_max_ram={}\n", temptable_ram)
+    };
     let cnf_content = format!(
         "[mysqld]\n\
          datadir={}\n\
@@ -354,21 +417,30 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          sql_mode=NO_ENGINE_SUBSTITUTION\n\
          skip-log-bin\n\
          innodb_flush_log_at_trx_commit=2\n\
-         mysqlx=0\n\
+         {mysql8_tuning}\
          performance_schema=OFF\n\
          innodb_buffer_pool_size={}\n\
-         innodb_log_buffer_size=4M\n\
-         max_connections=100\n\
-         table_open_cache=256\n\
-         tmp_table_size=32M\n\
-         max_heap_table_size=32M\n",
+         innodb_log_buffer_size={}\n\
+         max_connections={}\n\
+         thread_cache_size={}\n\
+         table_open_cache={}\n\
+         table_definition_cache={}\n\
+         tmp_table_size={}\n\
+         max_heap_table_size={}\n",
         data_dir.display(),
         sock_path.display(),
         pfile.display(),
         lfile.display(),
         project.mysql.port,
         host,
-        project.mysql.buffer_pool_size
+        effective_pool,
+        log_buf,
+        max_conns,
+        thread_cache,
+        table_open,
+        table_def,
+        tmp_tbl,
+        tmp_tbl,
     );
     fs::write(&my_cnf, cnf_content)?;
 
@@ -469,19 +541,35 @@ pub fn start_postgres(project: &ProjectConfig) -> Result<u32> {
         }
     }
 
-    // Ultra-low-RAM dev tuning
+    // Ultra-low-RAM dev tuning (adapts to global ram_profile)
+    let profile = current_ram_profile();
+    let (work_mem, maint_mem, max_conns, max_workers, max_parallel, autovac_workers) = match profile
+    {
+        "eco" => ("2MB", "8MB", 20, 2, 1, 1),
+        "performance" => ("8MB", "32MB", 50, 4, 2, 2),
+        _ => ("4MB", "16MB", 30, 2, 1, 1),
+    };
     let pg_conf = dirs.postgres_data.join("postgresql.auto.conf");
     let conf_content = format!(
         "listen_addresses = '127.0.0.1'\n\
          port = {}\n\
          shared_buffers = '{}'\n\
-         work_mem = '4MB'\n\
-         maintenance_work_mem = '16MB'\n\
+         work_mem = '{}'\n\
+         maintenance_work_mem = '{}'\n\
          effective_cache_size = '64MB'\n\
-         max_connections = 30\n\
+         max_connections = {}\n\
+         max_worker_processes = {}\n\
+         max_parallel_workers = {}\n\
+         autovacuum_max_workers = {}\n\
          unix_socket_directories = '{}'\n",
         project.postgres.port,
         project.postgres.shared_buffers,
+        work_mem,
+        maint_mem,
+        max_conns,
+        max_workers,
+        max_parallel,
+        autovac_workers,
         dirs.postgres_dir.display()
     );
     fs::write(&pg_conf, conf_content)?;
@@ -639,13 +727,20 @@ pub fn start_mailpit(project: &ProjectConfig) -> Result<u32> {
     let lfile = log_file(&dirs.logs_dir, "mailpit");
     let db_path = dirs.mailpit_dir.join("mailpit.db");
 
+    let (go_mem, go_gc) = match current_ram_profile() {
+        "eco" => ("24MiB", "20"),
+        "performance" => ("64MiB", "50"),
+        _ => ("32MiB", "25"),
+    };
     let mut cmd = Command::new(&mp_bin);
     cmd.arg("--smtp")
         .arg(format!("127.0.0.1:{}", project.mailpit.smtp_port))
         .arg("--listen")
         .arg(format!("127.0.0.1:{}", project.mailpit.ui_port))
         .arg("--database")
-        .arg(&db_path);
+        .arg(&db_path)
+        .env("GOMEMLIMIT", go_mem)
+        .env("GOGC", go_gc);
 
     let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
@@ -740,7 +835,11 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     let mysql_sock = dirs.mysql_dir.join("mysql.sock");
     let pma_password = project.mysql.root_password.as_deref().unwrap_or("");
     let mut cmd = Command::new(&php_bin);
-    cmd.arg("-S")
+    cmd.arg("-d")
+        .arg("memory_limit=64M")
+        .arg("-d")
+        .arg("opcache.enable=0")
+        .arg("-S")
         .arg(&addr)
         .arg("-t")
         .arg(&pma_dir)
@@ -790,6 +889,11 @@ pub fn start_minio(project: &ProjectConfig) -> Result<u32> {
     let api_addr = format!("{}:{}", host, project.minio.port);
     let console_addr = format!("{}:{}", host, project.minio.console_port);
 
+    let (go_mem, go_gc) = match current_ram_profile() {
+        "eco" => ("48MiB", "20"),
+        "performance" => ("128MiB", "50"),
+        _ => ("64MiB", "25"),
+    };
     let mut cmd = Command::new(&minio_info.path);
     cmd.args([
         "server",
@@ -800,7 +904,9 @@ pub fn start_minio(project: &ProjectConfig) -> Result<u32> {
     ])
     .arg(&dirs.minio_dir)
     .env("MINIO_ROOT_USER", &project.minio.access_key)
-    .env("MINIO_ROOT_PASSWORD", &project.minio.secret_key);
+    .env("MINIO_ROOT_PASSWORD", &project.minio.secret_key)
+    .env("GOMEMLIMIT", go_mem)
+    .env("GOGC", go_gc);
 
     let pid = spawn_detached(cmd, &lfile)?;
     fs::write(&pfile, pid.to_string())?;
@@ -834,11 +940,20 @@ pub fn start_meilisearch(project: &ProjectConfig) -> Result<u32> {
     let addr = format!("{}:{}", bind_host(), project.meilisearch.port);
     let db_path = dirs.meilisearch_dir.join("data.ms");
 
+    let (max_idx_mem, max_idx_threads) = match current_ram_profile() {
+        "eco" => ("48MiB", "1"),
+        "performance" => ("128MiB", "2"),
+        _ => ("64MiB", "2"),
+    };
     let mut cmd = Command::new(&ms_info.path);
     cmd.arg("--http-addr")
         .arg(&addr)
         .arg("--db-path")
         .arg(&db_path)
+        .arg("--max-indexing-memory")
+        .arg(max_idx_mem)
+        .arg("--max-indexing-threads")
+        .arg(max_idx_threads)
         .arg("--no-analytics");
     if let Some(ref key) = project.meilisearch.master_key {
         if !key.trim().is_empty() {

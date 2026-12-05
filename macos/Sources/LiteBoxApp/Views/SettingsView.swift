@@ -62,6 +62,8 @@ private struct GeneralSettingsTab: View {
     @AppStorage(L10n.storageKey) private var appLanguage: String = AppLanguage.system.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
+    @State private var ramProfile: String = "balanced"
+    @State private var ramProfileBusy = false
 
     var body: some View {
         Form {
@@ -133,6 +135,43 @@ private struct GeneralSettingsTab: View {
             }
 
             Section(L10n.t("Güç ve Bellek", en: "Power & Memory")) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "memorychip", tint: .mint, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("RAM Profili", en: "RAM Profile"))
+                            .font(.body)
+                        Text(ramProfileCaption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { ramProfile },
+                        set: { next in
+                            ramProfile = next
+                            ramProfileBusy = true
+                            Task {
+                                if let updated = try? await CoreBridge.shared.run(
+                                    ["settings", "--ram-profile", next],
+                                    as: GlobalSettings.self
+                                ) {
+                                    ramProfile = updated.ram_profile ?? next
+                                }
+                                ramProfileBusy = false
+                            }
+                        }
+                    )) {
+                        Text(L10n.t("Eco (Ultra Düşük)", en: "Eco (Ultra-Low)")).tag("eco")
+                        Text(L10n.t("Dengeli", en: "Balanced")).tag("balanced")
+                        Text(L10n.t("Performans", en: "Performance")).tag("performance")
+                    }
+                    .labelsHidden()
+                    .frame(width: 155)
+                    .disabled(ramProfileBusy)
+                }
+                .padding(.vertical, 2)
+
                 SettingsToggleRow(
                     title: L10n.t("Otomatik uyku (Auto-Sleep)", en: "Auto-Sleep"),
                     subtitle: L10n.t("Süresi ayarlı boşta kalan projeleri 0 MB RAM'e indirir.", en: "Automatically stop idle projects to 0 MB RAM."),
@@ -143,6 +182,23 @@ private struct GeneralSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .task {
+            if let s = try? await CoreBridge.shared.run(["settings"], as: GlobalSettings.self),
+               let p = s.ram_profile {
+                ramProfile = p
+            }
+        }
+    }
+
+    private var ramProfileCaption: String {
+        switch ramProfile {
+        case "eco":
+            return L10n.t("2 PHP worker, 32M InnoDB/OPcache, düşük Go/Meili limiti.", en: "2 PHP workers, 32M InnoDB/OPcache, tight Go/Meili caps.")
+        case "performance":
+            return L10n.t("8 PHP worker, 128M OPcache, yüksek DB bağlantı limiti.", en: "8 PHP workers, 128M OPcache, higher DB connection limits.")
+        default:
+            return L10n.t("4 PHP worker, 64M OPcache ve dengeli DB bellek sınırları.", en: "4 PHP workers, 64M OPcache, and balanced DB memory caps.")
+        }
     }
 }
 
@@ -168,6 +224,10 @@ private struct NetworkAndDockerTab: View {
 
     @State private var allowLanAccess = false
     @State private var lanBusy = false
+    @State private var mcpEnabled = false
+    @State private var mcpBusy = false
+    @State private var mcpSummary: String = ""
+    @State private var mcpError: String?
     @State private var copiedHint: String?
 
     var body: some View {
@@ -351,17 +411,43 @@ private struct NetworkAndDockerTab: View {
             }
 
             Section(L10n.t("AI Ajanları (MCP) & Otomatik PHP Shell Hook", en: "AI Agents (MCP) & Auto PHP Shell Hook")) {
+                SettingsToggleRow(
+                    title: L10n.t("AI Ajanları için MCP Sunucusu (`litebox mcp`)", en: "MCP Server for AI Agents (`litebox mcp`)"),
+                    subtitle: mcpSummary.isEmpty
+                        ? L10n.t("Claude Code, Cursor ve Antigravity'ye otomatik bağlanır (0 MB boşta RAM).", en: "Auto-configures Claude Code, Cursor & Antigravity (0 MB idle RAM).")
+                        : mcpSummary,
+                    symbol: "cpu",
+                    tint: .purple,
+                    isOn: Binding(
+                        get: { mcpEnabled },
+                        set: { enable in
+                            mcpBusy = true
+                            mcpError = nil
+                            Task {
+                                do {
+                                    let st = try await CoreBridge.shared.run(
+                                        ["mcp", enable ? "install" : "uninstall"],
+                                        as: McpInstallStatus.self
+                                    )
+                                    applyMcpStatus(st)
+                                } catch {
+                                    mcpError = error.localizedDescription
+                                }
+                                mcpBusy = false
+                            }
+                        }
+                    ),
+                    isDisabled: mcpBusy
+                )
+                if let mcpError {
+                    Text(mcpError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 HStack(spacing: 12) {
-                    IconTile(symbol: "cpu", tint: .purple, size: 26)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L10n.t("Yerel MCP Sunucusu (`litebox mcp`)", en: "Local MCP Server (`litebox mcp`)"))
-                            .font(.body)
-                        Text(L10n.t("Cursor, Claude Code ve Antigravity için stdio MCP yapılandırması.", en: "Stdio MCP config for Cursor, Claude Code & Antigravity."))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                     Spacer()
-                    Button(copiedHint == "mcp" ? L10n.t("Kopyalandı", en: "Copied") : L10n.t("JSON Kopyala", en: "Copy JSON")) {
+                    Button(copiedHint == "mcp" ? L10n.t("Kopyalandı", en: "Copied") : L10n.t("Manuel MCP JSON Kopyala", en: "Copy Manual MCP JSON")) {
                         let mcpJson = """
                         {
                           "mcpServers": {
@@ -417,6 +503,30 @@ private struct NetworkAndDockerTab: View {
             }
             if let dns = try? await CoreBridge.shared.run(["dns", "status"], as: DnsHelperStatus.self) {
                 dnsHelperEnabled = dns.installed
+            }
+            if let mcp = try? await CoreBridge.shared.run(["mcp", "status"], as: McpInstallStatus.self) {
+                applyMcpStatus(mcp)
+            }
+        }
+    }
+
+    private func applyMcpStatus(_ st: McpInstallStatus) {
+        mcpEnabled = st.installed
+        let activeNames = st.clients.filter { $0.installed }.map(\.name)
+        if !activeNames.isEmpty {
+            mcpSummary = L10n.t(
+                "Bağlı: \(activeNames.joined(separator: ", "))",
+                en: "Connected: \(activeNames.joined(separator: ", "))"
+            )
+        } else {
+            let detectedNames = st.clients.filter { $0.detected }.map(\.name)
+            if !detectedNames.isEmpty {
+                mcpSummary = L10n.t(
+                    "Algılanan: \(detectedNames.joined(separator: ", "))",
+                    en: "Detected: \(detectedNames.joined(separator: ", "))"
+                )
+            } else {
+                mcpSummary = ""
             }
         }
     }

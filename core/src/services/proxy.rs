@@ -305,7 +305,7 @@ pub fn run_tcp_proxy(listen: &str, target: &str, routes_file: Option<&str>) -> R
         let default_tgt = target_owned.clone();
         let rpath = routes_path_owned.clone();
         let cache = Arc::clone(&route_cache);
-        thread::spawn(move || {
+        let _ = thread::Builder::new().stack_size(256 * 1024).spawn(move || {
             let mut initial_buf = [0u8; 4096];
             let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
             let n = stream.read(&mut initial_buf).unwrap_or(0);
@@ -333,10 +333,12 @@ pub fn run_tcp_proxy(listen: &str, target: &str, routes_file: Option<&str>) -> R
                 return;
             };
             let mut client_w = stream;
-            let t1 = thread::spawn(move || {
+            let Ok(t1) = thread::Builder::new().stack_size(256 * 1024).spawn(move || {
                 let _ = std::io::copy(&mut client_r, &mut upstream_w);
                 let _ = upstream_w.shutdown(std::net::Shutdown::Write);
-            });
+            }) else {
+                return;
+            };
             let _ = std::io::copy(&mut upstream, &mut client_w);
             let _ = client_w.shutdown(std::net::Shutdown::Write);
             let _ = t1.join();
@@ -871,7 +873,9 @@ pub fn run_tls_proxy(
         let default_tgt = target_owned.clone();
         let rpath = routes_path_owned.clone();
         let cache = Arc::clone(&route_cache);
-        thread::spawn(move || handle_tls_client(stream, cfg, default_tgt, rpath, cache));
+        let _ = thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || handle_tls_client(stream, cfg, default_tgt, rpath, cache));
     }
     Ok(())
 }

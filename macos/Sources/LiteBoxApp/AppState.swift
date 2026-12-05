@@ -43,6 +43,7 @@ final class AppState: ObservableObject {
     @AppStorage("autoSleepEnabled") var autoSleepEnabled: Bool = false
     @AppStorage("stopServicesOnQuit") var stopServicesOnQuit: Bool = false
     @AppStorage("didAutoSetupDockerCompat") var didAutoSetupDockerCompat: Bool = false
+    @AppStorage("didAutoSetupMcp") var didAutoSetupMcp: Bool = false
 
     private var pollTask: Task<Void, Never>?
     private var tickCounter: Int = 0
@@ -83,6 +84,10 @@ final class AppState: ObservableObject {
             if !didAutoSetupDockerCompat {
                 didAutoSetupDockerCompat = true
                 _ = try? await CoreBridge.shared.run(["docker-compat", "install"], as: DockerCompatStatus.self)
+            }
+            if !didAutoSetupMcp {
+                didAutoSetupMcp = true
+                _ = try? await CoreBridge.shared.run(["mcp", "install"], as: McpInstallStatus.self)
             }
             await refreshAll()
             if let first = globalStatus.projects.first {

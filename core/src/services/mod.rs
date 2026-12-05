@@ -712,7 +712,7 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
 pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
-        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"] {
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin", "minio", "meilisearch"] {
             let _ = fs::write(log_file(&dirs.logs_dir, svc), "");
         }
         if let Ok(entries) = fs::read_dir(&dirs.logs_dir) {

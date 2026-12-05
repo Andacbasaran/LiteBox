@@ -294,13 +294,19 @@ enum Commands {
         shell: String,
     },
 
-    /// Run a local stdio MCP server for AI coding agents (Cursor, Claude Code, Antigravity)
-    Mcp,
+    /// Run a local stdio MCP server or manage auto-configuration for AI coding agents (install|uninstall|status)
+    Mcp {
+        /// Optional action: status, install, or uninstall (omit to run stdio MCP server)
+        action: Option<String>,
+    },
 
-    /// Get or update global LiteBox security & network settings
+    /// Get or update global LiteBox security, network & memory settings
     Settings {
         #[arg(long, action = clap::ArgAction::Set)]
         allow_lan: Option<bool>,
+        /// Memory profile: eco, balanced, or performance
+        #[arg(long)]
+        ram_profile: Option<String>,
     },
 
     /// Sync configured .test project domains to /etc/hosts and reverse-proxy routes
@@ -1055,13 +1061,72 @@ _litebox_auto_php
                 print!("{}", snippet);
             }
         }
-        Commands::Mcp => {
-            mcp::run_mcp_server()?;
-        }
-        Commands::Settings { allow_lan } => {
+        Commands::Mcp { action } => match action.as_deref() {
+            None | Some("serve") => {
+                mcp::run_mcp_server()?;
+            }
+            Some("status") => {
+                let st = mcp::mcp_install_status();
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    println!(
+                        "MCP Auto-Config: {}/{} detected AI client(s) configured ({})",
+                        st.installed_count, st.detected_count, st.command
+                    );
+                    for c in &st.clients {
+                        if c.detected || c.installed {
+                            println!(
+                                "  - {}: {} ({})",
+                                c.name,
+                                if c.installed { "enabled" } else { "not configured" },
+                                c.config_path
+                            );
+                        }
+                    }
+                }
+            }
+            Some("install") => {
+                let st = mcp::install_mcp_clients()?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    println!(
+                        "Configured LiteBox MCP in {}/{} detected AI client(s).",
+                        st.installed_count, st.detected_count
+                    );
+                }
+            }
+            Some("uninstall") => {
+                let st = mcp::uninstall_mcp_clients()?;
+                if cli.json {
+                    println!("{}", serde_json::to_string(&st)?);
+                } else {
+                    println!("Removed LiteBox MCP from AI client configs.");
+                }
+            }
+            Some(other) => {
+                anyhow::bail!(
+                    "Unknown mcp action '{}'. Expected status, install, uninstall, or omit to run stdio server.",
+                    other
+                );
+            }
+        },
+        Commands::Settings {
+            allow_lan,
+            ram_profile,
+        } => {
             let mut settings = load_settings();
+            let mut changed = false;
             if let Some(val) = allow_lan {
                 settings.allow_lan_access = val;
+                changed = true;
+            }
+            if let Some(profile) = ram_profile {
+                settings.ram_profile = config::normalize_ram_profile(&profile).to_string();
+                changed = true;
+            }
+            if changed {
                 save_settings(&settings)?;
             }
             if cli.json {
@@ -1069,8 +1134,13 @@ _litebox_auto_php
             } else {
                 println!(
                     "LAN Access (0.0.0.0): {}",
-                    if settings.allow_lan_access { "enabled" } else { "disabled (127.0.0.1 only)" }
+                    if settings.allow_lan_access {
+                        "enabled"
+                    } else {
+                        "disabled (127.0.0.1 only)"
+                    }
                 );
+                println!("RAM Profile: {}", settings.ram_profile);
             }
         }
         Commands::SyncHosts => {

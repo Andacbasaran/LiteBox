@@ -1,9 +1,12 @@
 use crate::config::{find_project, load_registry};
 use crate::detect::{detect_all, homebrew_prefix, resolve_php_binary};
 use crate::services;
-use anyhow::Result;
-use serde_json::{json, Value};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::fs;
 use std::io::{self, BufRead, Write};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn tool_definitions() -> Value {
@@ -463,6 +466,209 @@ pub fn run_mcp_server() -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpClientStatus {
+    pub id: String,
+    pub name: String,
+    pub config_path: String,
+    pub detected: bool,
+    pub installed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpInstallStatus {
+    pub installed: bool,
+    pub command: String,
+    pub installed_count: usize,
+    pub detected_count: usize,
+    pub clients: Vec<McpClientStatus>,
+}
+
+fn resolve_mcp_command() -> String {
+    for candidate in [
+        "/opt/homebrew/bin/litebox",
+        "/usr/local/bin/litebox",
+        "/Applications/LiteBox.app/Contents/Resources/litebox",
+    ] {
+        if Path::new(candidate).is_file() {
+            return candidate.to_string();
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "litebox".to_string())
+}
+
+struct McpClientSpec {
+    id: &'static str,
+    name: &'static str,
+    config_path: PathBuf,
+    detect_paths: Vec<PathBuf>,
+}
+
+fn known_mcp_clients() -> Vec<McpClientSpec> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    vec![
+        McpClientSpec {
+            id: "claude-code",
+            name: "Claude Code",
+            config_path: home.join(".claude.json"),
+            detect_paths: vec![home.join(".claude.json"), home.join(".claude")],
+        },
+        McpClientSpec {
+            id: "claude-desktop",
+            name: "Claude Desktop",
+            config_path: home.join("Library/Application Support/Claude/claude_desktop_config.json"),
+            detect_paths: vec![home.join("Library/Application Support/Claude")],
+        },
+        McpClientSpec {
+            id: "cursor",
+            name: "Cursor",
+            config_path: home.join(".cursor/mcp.json"),
+            detect_paths: vec![home.join(".cursor")],
+        },
+        McpClientSpec {
+            id: "antigravity",
+            name: "Antigravity",
+            config_path: home.join(".gemini/antigravity/mcp_config.json"),
+            detect_paths: vec![home.join(".gemini/antigravity")],
+        },
+    ]
+}
+
+fn is_litebox_mcp_configured(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return false;
+    };
+    val.get("mcpServers")
+        .and_then(|m| m.as_object())
+        .map(|m| m.contains_key("litebox"))
+        .unwrap_or(false)
+}
+
+fn write_json_atomic(path: &Path, val: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let formatted = serde_json::to_string_pretty(val)?;
+    let tmp = path.with_extension(format!("litebox.tmp.{}", std::process::id()));
+    fs::write(&tmp, format!("{}\n", formatted))
+        .with_context(|| format!("Failed to write temp MCP config {}", tmp.display()))?;
+    fs::rename(&tmp, path)
+        .with_context(|| format!("Failed to update MCP config {}", path.display()))?;
+    Ok(())
+}
+
+fn upsert_mcp_entry(path: &Path, command: &str) -> Result<()> {
+    let mut root: Value = if path.is_file() {
+        let raw = fs::read_to_string(path)
+            .with_context(|| format!("Failed to read {}", path.display()))?;
+        if raw.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&raw)
+                .with_context(|| format!("Invalid JSON in {}", path.display()))?
+        }
+    } else {
+        json!({})
+    };
+
+    let Some(obj) = root.as_object_mut() else {
+        anyhow::bail!("Expected JSON object in {}", path.display());
+    };
+    let servers = obj
+        .entry("mcpServers")
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !servers.is_object() {
+        *servers = Value::Object(Map::new());
+    }
+    if let Some(map) = servers.as_object_mut() {
+        map.insert(
+            "litebox".to_string(),
+            json!({
+                "command": command,
+                "args": ["mcp"]
+            }),
+        );
+    }
+    write_json_atomic(path, &root)
+}
+
+fn remove_mcp_entry(path: &Path) -> Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let raw = fs::read_to_string(path)?;
+    if raw.trim().is_empty() {
+        return Ok(());
+    }
+    let Ok(mut root) = serde_json::from_str::<Value>(&raw) else {
+        return Ok(());
+    };
+    let mut changed = false;
+    if let Some(map) = root.get_mut("mcpServers").and_then(|m| m.as_object_mut()) {
+        if map.remove("litebox").is_some() {
+            changed = true;
+        }
+    }
+    if changed {
+        write_json_atomic(path, &root)?;
+    }
+    Ok(())
+}
+
+pub fn mcp_install_status() -> McpInstallStatus {
+    let command = resolve_mcp_command();
+    let clients: Vec<McpClientStatus> = known_mcp_clients()
+        .into_iter()
+        .map(|spec| {
+            let detected = spec.detect_paths.iter().any(|p| p.exists());
+            let installed = is_litebox_mcp_configured(&spec.config_path);
+            McpClientStatus {
+                id: spec.id.to_string(),
+                name: spec.name.to_string(),
+                config_path: spec.config_path.to_string_lossy().to_string(),
+                detected,
+                installed,
+            }
+        })
+        .collect();
+    let detected_count = clients.iter().filter(|c| c.detected).count();
+    let installed_count = clients.iter().filter(|c| c.installed).count();
+    McpInstallStatus {
+        installed: installed_count > 0,
+        command,
+        installed_count,
+        detected_count,
+        clients,
+    }
+}
+
+pub fn install_mcp_clients() -> Result<McpInstallStatus> {
+    let command = resolve_mcp_command();
+    for spec in known_mcp_clients() {
+        if spec.detect_paths.iter().any(|p| p.exists()) {
+            let _ = upsert_mcp_entry(&spec.config_path, &command);
+        }
+    }
+    Ok(mcp_install_status())
+}
+
+pub fn uninstall_mcp_clients() -> Result<McpInstallStatus> {
+    for spec in known_mcp_clients() {
+        if spec.config_path.is_file() {
+            let _ = remove_mcp_entry(&spec.config_path);
+        }
+    }
+    Ok(mcp_install_status())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -485,5 +691,31 @@ mod tests {
     fn mcp_notifications_produce_no_response() {
         let notif = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         assert!(handle_jsonrpc_message(&notif).is_none());
+    }
+
+    #[test]
+    fn mcp_upsert_and_remove_preserves_existing_keys() {
+        let tmp = std::env::temp_dir().join(format!("litebox_mcp_test_{}.json", std::process::id()));
+        let _ = fs::remove_file(&tmp);
+        fs::write(
+            &tmp,
+            r#"{"theme":"dark","mcpServers":{"other":{"command":"npx","args":["foo"]}}}"#,
+        )
+        .unwrap();
+
+        upsert_mcp_entry(&tmp, "/opt/homebrew/bin/litebox").unwrap();
+        assert!(is_litebox_mcp_configured(&tmp));
+        let after_add: Value = serde_json::from_str(&fs::read_to_string(&tmp).unwrap()).unwrap();
+        assert_eq!(after_add["theme"], "dark");
+        assert_eq!(after_add["mcpServers"]["other"]["command"], "npx");
+        assert_eq!(after_add["mcpServers"]["litebox"]["command"], "/opt/homebrew/bin/litebox");
+        assert_eq!(after_add["mcpServers"]["litebox"]["args"][0], "mcp");
+
+        remove_mcp_entry(&tmp).unwrap();
+        assert!(!is_litebox_mcp_configured(&tmp));
+        let after_rm: Value = serde_json::from_str(&fs::read_to_string(&tmp).unwrap()).unwrap();
+        assert_eq!(after_rm["theme"], "dark");
+        assert_eq!(after_rm["mcpServers"]["other"]["command"], "npx");
+        let _ = fs::remove_file(&tmp);
     }
 }

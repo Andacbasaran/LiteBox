@@ -21,6 +21,7 @@ struct WorkerConfig: Codable, Sendable, Hashable, Identifiable {
 
 struct GlobalSettings: Codable, Sendable, Equatable {
     var allow_lan_access: Bool
+    var ram_profile: String?
 }
 
 struct MysqlConfig: Codable, Sendable, Hashable {
@@ -183,6 +184,22 @@ struct DockerCompatStatus: Codable, Sendable {
     var installed: Bool
     var bin_dir: String
     var in_path: Bool
+}
+
+struct McpClientStatus: Codable, Sendable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var config_path: String
+    var detected: Bool
+    var installed: Bool
+}
+
+struct McpInstallStatus: Codable, Sendable {
+    var installed: Bool
+    var command: String
+    var installed_count: Int
+    var detected_count: Int
+    var clients: [McpClientStatus]
 }
 
 struct Port80HelperStatus: Codable, Sendable {
