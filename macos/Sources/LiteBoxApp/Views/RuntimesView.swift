@@ -79,9 +79,22 @@ struct RuntimesView: View {
                     }
                 }
 
-                Section("Veritabanları") {
+                Section {
                     row(info: report.mysql, style: .of("mysql"))
                     row(info: report.postgres, style: .of("postgres"))
+                } header: {
+                    Text("Veritabanları")
+                } footer: {
+                    HStack(spacing: 8) {
+                        Text("Ek MySQL sürümü yükle:")
+                        ForEach(["mysql@8.0", "mysql@8.4"], id: \.self) { formula in
+                            Button(formula) {
+                                Task { await appState.installFormula(formula) }
+                            }
+                            .buttonStyle(.link)
+                            .disabled(appState.isBusy || !report.brew_installed)
+                        }
+                    }
                 }
 
                 Section("Önbellek, E‑posta ve Araçlar") {

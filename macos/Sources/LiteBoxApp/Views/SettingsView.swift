@@ -24,10 +24,10 @@ struct GeneralSettingsView: View {
     @State private var port80Outdated = false
     @State private var port80Busy = false
     @State private var port80Error: String?
-    @State private var dockerCompatEnabled = false
+    @State private var dockerCompatEnabled = true
     @State private var dockerCompatBusy = false
     @State private var dockerCompatError: String?
-    @State private var allowLanAccess = false
+    @State private var allowLanAccess = true
     @State private var lanBusy = false
 
     var body: some View {
@@ -163,7 +163,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("Ağ Güvenliği")
             } footer: {
-                Text("Kapalıyken (önerilen) PHP, MySQL ve Redis yalnızca bu Mac'ten (127.0.0.1) erişilebilir. Açıldığında aynı Wi-Fi ağındaki cihazlar bağlanabilir (yeniden başlatma gerekir).")
+                Text("Varsayılan olarak açıktır (Docker uyumlu 0.0.0.0). Kapatıldığında PHP, MySQL ve Redis yalnızca bu Mac'ten (127.0.0.1) erişilebilir (yeniden başlatma gerekir).")
             }
 
             Section {

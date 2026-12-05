@@ -174,12 +174,20 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalSettings {
-    /// When false (default), MySQL, Redis, and PHP bind to 127.0.0.1 only for LAN safety.
-    /// When true, services bind to 0.0.0.0 so devices on the local network can connect.
-    #[serde(default)]
+    /// Defaults to true (0.0.0.0) so Docker-style LAN/IP connections work out of the box.
+    /// Can be disabled in Settings to restrict PHP, MySQL, and Redis to 127.0.0.1 only.
+    #[serde(default = "default_true")]
     pub allow_lan_access: bool,
+}
+
+impl Default for GlobalSettings {
+    fn default() -> Self {
+        Self {
+            allow_lan_access: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

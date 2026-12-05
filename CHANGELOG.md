@@ -2,6 +2,12 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.7] - 2026-12-05
+
+### Changed
+- **Zero-Config Team Onboarding Defaults:** Enabled Docker & Docker Compose CLI Compatibility Mode automatically on first launch and defaulted LAN network binding (`0.0.0.0`) to enabled (both remain toggleable in Settings `⌘,`).
+- **1-Click `mysql@8.0` & `mysql@8.4` Install Links:** Added quick install links in Runtimes under Databases alongside PHP versions.
+
 ## [0.6.6] - 2026-12-05
 
 ### Added
