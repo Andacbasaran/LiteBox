@@ -276,6 +276,35 @@ pub fn project_data_dir(project_id: &str) -> Result<PathBuf> {
     Ok(dir)
 }
 
+pub fn project_dirs_readonly(project_id: &str) -> Result<ProjectDirs> {
+    let home = dirs::home_dir().context("Could not determine home directory")?;
+    let base = home.join(".litebox").join("projects").join(project_id);
+    let mysql_dir = base.join("mysql");
+    let mysql_data = mysql_dir.join("data");
+    let postgres_dir = base.join("postgres");
+    let postgres_data = postgres_dir.join("data");
+    let redis_dir = base.join("redis");
+    let php_dir = base.join("php");
+    let mailpit_dir = base.join("mailpit");
+    let phpmyadmin_dir = base.join("phpmyadmin");
+    let logs_dir = base.join("logs");
+    let pids_dir = base.join("pids");
+
+    Ok(ProjectDirs {
+        base,
+        mysql_dir,
+        mysql_data,
+        postgres_dir,
+        postgres_data,
+        redis_dir,
+        php_dir,
+        mailpit_dir,
+        phpmyadmin_dir,
+        logs_dir,
+        pids_dir,
+    })
+}
+
 pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
     let base = project_data_dir(project_id)?;
     let mysql_dir = base.join("mysql");

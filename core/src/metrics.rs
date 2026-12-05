@@ -253,10 +253,17 @@ pub fn dir_size_mb(path: &Path) -> f64 {
     (bytes / (1024.0 * 1024.0) * 10.0).round() / 10.0
 }
 
-/// Cached SSD size lookup (30-second TTL) so 3-second UI polling avoids
-/// walking thousands of InnoDB/PostgreSQL files repeatedly.
+/// Cached SSD size lookup stored in /tmp so UI polling avoids both walking
+/// thousands of InnoDB/PostgreSQL files and writing cache files into ~/.litebox.
 pub fn dir_size_mb_cached(path: &Path, ttl_secs: u64) -> f64 {
-    let cache_file = path.join(".disk_mb_cache");
+    let key: String = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("default")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    let cache_file = std::env::temp_dir().join(format!("litebox_disk_{}.cache", key));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

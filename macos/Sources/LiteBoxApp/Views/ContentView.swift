@@ -227,23 +227,43 @@ struct MemorySummaryCard: View {
 
     var body: some View {
         let lite = appState.globalStatus.total_ram_mb
+        let disk = appState.globalStatus.total_disk_mb
         let vm = appState.globalStatus.host_vm
         let scale = max(lite, vm.running ? vm.rss_mb : 0, 1)
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("BELLEK")
-                    .font(.caption2.weight(.semibold))
+            Text("KAYNAK KULLANIMI")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .tracking(0.5)
+
+            bar(label: "LiteBox RAM", value: lite, fraction: lite / scale, tint: .green)
+
+            HStack(spacing: 5) {
+                Image(systemName: "internaldrive")
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .tracking(0.5)
+                Text("Proje Verileri (Disk)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Spacer()
-                Text(formatMB(appState.globalStatus.total_disk_mb) + " SSD")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                Text(formatMB(disk))
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
             }
-            bar(label: "LiteBox", value: lite, fraction: lite / scale, tint: .green)
+            .help("~/.litebox/projects/ altındaki izole veritabanı ve servis dosyalarının toplam disk boyutu")
+
             if vm.running {
-                bar(label: vm.runtime_name, value: vm.rss_mb, fraction: vm.rss_mb / scale, tint: .orange)
+                Divider()
+                    .padding(.vertical, 1)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Harici Sanal Makine (Açık)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.orange)
+                    bar(label: vm.runtime_name, value: vm.rss_mb, fraction: vm.rss_mb / scale, tint: .orange)
+                }
+                .help("LiteBox'a ait değildir; arka planda çalışan Docker/OrbStack sanal makinesinin RAM tüketimidir.")
             }
         }
         .padding(11)

@@ -1,7 +1,7 @@
 use crate::config::{
     add_or_update_project, bind_host, collect_registered_ports, ensure_project_dirs,
-    find_free_port, generate_env_snippet, litebox_home, load_registry, routes_path, slugify,
-    ProjectConfig, WorkerConfig,
+    find_free_port, generate_env_snippet, litebox_home, load_registry, project_dirs_readonly,
+    routes_path, slugify, ProjectConfig, WorkerConfig,
 };
 use crate::detect::{
     detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
@@ -19,6 +19,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -625,14 +626,27 @@ fn extract_http_host(buf: &[u8]) -> Option<String> {
     None
 }
 
-fn load_proxy_routes(routes_file: Option<&Path>) -> HashMap<String, String> {
-    let Some(path) = routes_file else {
-        return HashMap::new();
-    };
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
-        .unwrap_or_default()
+struct RouteCache {
+    mtime: Option<SystemTime>,
+    routes: HashMap<String, String>,
+}
+
+fn resolve_cached_route(
+    cache: &Mutex<RouteCache>,
+    routes_file: Option<&Path>,
+    host: &str,
+) -> Option<String> {
+    let path = routes_file?;
+    let current_mtime = fs::metadata(path).and_then(|m| m.modified()).ok();
+    let mut guard = cache.lock().ok()?;
+    if guard.mtime != current_mtime {
+        guard.routes = fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
+            .unwrap_or_default();
+        guard.mtime = current_mtime;
+    }
+    guard.routes.get(host).cloned()
 }
 
 /// Lightweight zero-dependency Host-aware TCP/HTTP reverse proxy used to expose unprivileged PHP
@@ -643,9 +657,14 @@ pub fn run_tcp_proxy(listen: &str, target: &str, routes_file: Option<&str>) -> R
         .with_context(|| format!("Failed to bind proxy on {}", listen))?;
     let target_owned = target.to_string();
     let routes_path_owned = routes_file.map(PathBuf::from);
+    let route_cache = Arc::new(Mutex::new(RouteCache {
+        mtime: None,
+        routes: HashMap::new(),
+    }));
     for mut stream in listener.incoming().flatten() {
         let default_tgt = target_owned.clone();
         let rpath = routes_path_owned.clone();
+        let cache = Arc::clone(&route_cache);
         thread::spawn(move || {
             let mut initial_buf = [0u8; 4096];
             let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
@@ -655,9 +674,8 @@ pub fn run_tcp_proxy(listen: &str, target: &str, routes_file: Option<&str>) -> R
             let mut resolved_tgt = default_tgt;
             if n > 0 {
                 if let Some(host) = extract_http_host(&initial_buf[..n]) {
-                    let routes = load_proxy_routes(rpath.as_deref());
-                    if let Some(mapped) = routes.get(&host) {
-                        resolved_tgt = mapped.clone();
+                    if let Some(mapped) = resolve_cached_route(&cache, rpath.as_deref(), &host) {
+                        resolved_tgt = mapped;
                     }
                 }
             }
@@ -741,6 +759,8 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          port={}\n\
          bind-address={}\n\
          sql_mode=NO_ENGINE_SUBSTITUTION\n\
+         skip-log-bin\n\
+         innodb_flush_log_at_trx_commit=2\n\
          mysqlx=0\n\
          performance_schema=OFF\n\
          innodb_buffer_pool_size={}\n\
@@ -943,7 +963,7 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
          port {}\n\
          dir {}\n\
          dbfilename dump.rdb\n\
-         save 60 1\n\
+         save 300 10\n\
          maxmemory {}\n\
          maxmemory-policy allkeys-lru\n\
          logfile \"{}\"\n\
@@ -1355,7 +1375,7 @@ pub fn project_status_with_snapshot(
     project: &ProjectConfig,
     snap: &ProcessSnapshot,
 ) -> Result<ProjectStatus> {
-    let dirs = ensure_project_dirs(&project.id)?;
+    let dirs = project_dirs_readonly(&project.id)?;
 
     let php_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "php"))
         .map(|pid| snap.metrics_for(pid))
@@ -1480,7 +1500,7 @@ pub fn project_status_with_snapshot(
     let total_ram_mb: f64 =
         (services.iter().map(|s| s.metrics.rss_mb).sum::<f64>() * 10.0).round() / 10.0;
     let running_services = services.iter().filter(|s| s.metrics.running).count();
-    let disk_mb = dir_size_mb_cached(&dirs.base, 30);
+    let disk_mb = dir_size_mb_cached(&dirs.base, 300);
 
     Ok(ProjectStatus {
         config: project.clone(),

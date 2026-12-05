@@ -32,12 +32,41 @@ final class AppState: ObservableObject {
     @Published var editingProject: ProjectConfig?
     @Published var ramHistory: [RamSample] = []
     @AppStorage("autoSleepEnabled") var autoSleepEnabled: Bool = false
+    @AppStorage("stopServicesOnQuit") var stopServicesOnQuit: Bool = false
 
     private var pollTask: Task<Void, Never>?
     private var tickCounter: Int = 0
+    private var activeObserver: NSObjectProtocol?
+    private var terminateObserver: NSObjectProtocol?
 
     init() {
         startPolling()
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isBusy else { return }
+                await self.refreshStatus()
+            }
+        }
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.stopServicesOnQuit, self.globalStatus.running_projects > 0 else { return }
+                if let bin = CoreBridge.shared.resolveBinaryURL() {
+                    let proc = Process()
+                    proc.executableURL = bin
+                    proc.arguments = ["down-all"]
+                    try? proc.run()
+                    proc.waitUntilExit()
+                }
+            }
+        }
         Task {
             await refreshAll()
             if let first = globalStatus.projects.first {
@@ -49,6 +78,8 @@ final class AppState: ObservableObject {
 
     deinit {
         pollTask?.cancel()
+        if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+        if let terminateObserver { NotificationCenter.default.removeObserver(terminateObserver) }
     }
 
     func showToast(_ message: String) {
@@ -65,19 +96,25 @@ final class AppState: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let intervalNs: UInt64 = (self?.globalStatus.running_projects ?? 0) > 0
-                    ? 3_000_000_000
-                    : 6_000_000_000
+                let isActive = NSApp?.isActive ?? false
+                let hasRunning = (self?.globalStatus.running_projects ?? 0) > 0
+                let intervalNs: UInt64
+                if isActive {
+                    intervalNs = hasRunning ? 3_000_000_000 : 6_000_000_000
+                } else {
+                    // Battery-friendly background cadence when app is hidden / menu-bar only
+                    intervalNs = hasRunning ? 20_000_000_000 : 45_000_000_000
+                }
                 try? await Task.sleep(nanoseconds: intervalNs)
                 guard let self else { break }
                 if !self.isBusy {
                     await self.refreshStatus()
-                    if self.autoRefreshLogs, case .project(let pid) = self.selection {
+                    if isActive && self.autoRefreshLogs, case .project(let pid) = self.selection {
                         await self.loadLogs(for: pid)
                     }
                     self.tickCounter += 1
                     // Run auto-sleep check only when explicitly enabled in Settings
-                    if self.autoSleepEnabled && self.tickCounter % 10 == 0 {
+                    if self.autoSleepEnabled && self.tickCounter % 5 == 0 {
                         _ = try? await CoreBridge.shared.runRaw(["sleep-check"])
                     }
                 }
