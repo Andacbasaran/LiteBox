@@ -17,6 +17,8 @@ pub struct RuntimeReport {
     pub brew_installed: bool,
     pub brew_path: Option<String>,
     pub php_versions: Vec<BinaryInfo>,
+    #[serde(default)]
+    pub php_extensions: Vec<String>,
     pub mysql: BinaryInfo,
     pub postgres: BinaryInfo,
     pub redis: BinaryInfo,
@@ -349,12 +351,35 @@ pub fn detect_phpmyadmin() -> BinaryInfo {
     }
 }
 
+pub fn detect_php_extensions(php_versions: &[BinaryInfo]) -> Vec<String> {
+    let Some(first) = php_versions.iter().find(|v| v.installed && !v.path.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(out) = Command::new(&first.path).arg("-m").output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let mut exts: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty() && !l.starts_with('['))
+        .collect();
+    exts.sort_by_key(|a| a.to_ascii_lowercase());
+    exts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    exts
+}
+
 pub fn detect_all() -> RuntimeReport {
     let brew = find_brew();
+    let php_versions = detect_php_versions();
+    let php_extensions = detect_php_extensions(&php_versions);
     RuntimeReport {
         brew_installed: brew.is_some(),
         brew_path: brew.map(|p| p.to_string_lossy().to_string()),
-        php_versions: detect_php_versions(),
+        php_versions,
+        php_extensions,
         mysql: detect_mysql(),
         postgres: detect_postgres(),
         redis: detect_redis(),

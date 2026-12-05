@@ -29,13 +29,14 @@ pub struct HostVmUsage {
 #[derive(Debug, Clone, Default)]
 pub struct ProcessSnapshot {
     pub by_pid: HashMap<u32, ProcessMetrics>,
+    pub children_by_ppid: HashMap<u32, Vec<u32>>,
     pub host_vm: HostVmUsage,
 }
 
 impl ProcessSnapshot {
     pub fn capture() -> Self {
         let Ok(out) = Command::new("/bin/ps")
-            .args(["-axo", "pid=,rss=,pcpu=,etime=,comm="])
+            .args(["-axo", "pid=,ppid=,rss=,pcpu=,etime=,comm="])
             .output()
         else {
             return Self::default();
@@ -46,6 +47,7 @@ impl ProcessSnapshot {
 
         let text = String::from_utf8_lossy(&out.stdout);
         let mut by_pid = HashMap::new();
+        let mut children_by_ppid: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut total_vm_kb: f64 = 0.0;
         let mut vm_count: usize = 0;
         let mut has_docker = false;
@@ -59,6 +61,7 @@ impl ProcessSnapshot {
             }
             let mut parts = trimmed.split_whitespace();
             let Some(pid_str) = parts.next() else { continue };
+            let Some(ppid_str) = parts.next() else { continue };
             let Some(rss_str) = parts.next() else { continue };
             let Some(cpu_str) = parts.next() else { continue };
             let Some(etime_str) = parts.next() else { continue };
@@ -67,8 +70,13 @@ impl ProcessSnapshot {
             let Ok(pid) = pid_str.parse::<u32>() else {
                 continue;
             };
+            let ppid = ppid_str.parse::<u32>().unwrap_or(0);
             let rss_kb: f64 = rss_str.parse().unwrap_or(0.0);
             let cpu: f64 = cpu_str.parse().unwrap_or(0.0);
+
+            if ppid > 0 && ppid != pid {
+                children_by_ppid.entry(ppid).or_default().push(pid);
+            }
 
             by_pid.insert(
                 pid,
@@ -132,12 +140,44 @@ impl ProcessSnapshot {
             }
         };
 
-        Self { by_pid, host_vm }
+        Self {
+            by_pid,
+            children_by_ppid,
+            host_vm,
+        }
     }
 
+    /// Returns metrics for `pid` aggregated with all descendant child processes
+    /// (e.g. PHP_CLI_SERVER_WORKERS=4 workers, PostgreSQL backend workers).
     pub fn metrics_for(&self, pid: u32) -> ProcessMetrics {
-        if let Some(m) = self.by_pid.get(&pid) {
-            return m.clone();
+        if let Some(root) = self.by_pid.get(&pid) {
+            let mut total_rss = root.rss_mb;
+            let mut total_cpu = root.cpu_percent;
+            let mut stack = Vec::new();
+            let mut visited = std::collections::HashSet::new();
+            visited.insert(pid);
+            if let Some(kids) = self.children_by_ppid.get(&pid) {
+                stack.extend(kids.iter().copied());
+            }
+            while let Some(child_pid) = stack.pop() {
+                if !visited.insert(child_pid) {
+                    continue;
+                }
+                if let Some(cm) = self.by_pid.get(&child_pid) {
+                    total_rss += cm.rss_mb;
+                    total_cpu += cm.cpu_percent;
+                }
+                if let Some(kids) = self.children_by_ppid.get(&child_pid) {
+                    stack.extend(kids.iter().copied());
+                }
+            }
+            return ProcessMetrics {
+                running: true,
+                pid: Some(pid),
+                rss_mb: (total_rss * 10.0).round() / 10.0,
+                cpu_percent: (total_cpu * 10.0).round() / 10.0,
+                uptime: root.uptime.clone(),
+            };
         }
         if is_pid_alive(pid) {
             return ProcessMetrics {
@@ -236,4 +276,57 @@ pub fn dir_size_mb_cached(path: &Path, ttl_secs: u64) -> f64 {
     let mb = dir_size_mb(path);
     let _ = fs::write(&cache_file, format!("{}:{:.1}", now, mb));
     mb
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_process_snapshot_aggregates_child_workers() {
+        let mut by_pid = HashMap::new();
+        by_pid.insert(
+            100,
+            ProcessMetrics {
+                running: true,
+                pid: Some(100),
+                rss_mb: 20.0,
+                cpu_percent: 1.5,
+                uptime: "01:23".to_string(),
+            },
+        );
+        by_pid.insert(
+            101,
+            ProcessMetrics {
+                running: true,
+                pid: Some(101),
+                rss_mb: 15.2,
+                cpu_percent: 0.5,
+                uptime: "01:22".to_string(),
+            },
+        );
+        by_pid.insert(
+            102,
+            ProcessMetrics {
+                running: true,
+                pid: Some(102),
+                rss_mb: 14.8,
+                cpu_percent: 0.3,
+                uptime: "01:22".to_string(),
+            },
+        );
+        let mut children_by_ppid = HashMap::new();
+        children_by_ppid.insert(100, vec![101, 102]);
+
+        let snap = ProcessSnapshot {
+            by_pid,
+            children_by_ppid,
+            host_vm: HostVmUsage::default(),
+        };
+        let agg = snap.metrics_for(100);
+        assert!(agg.running);
+        assert_eq!(agg.rss_mb, 50.0);
+        assert_eq!(agg.cpu_percent, 2.3);
+        assert_eq!(agg.uptime, "01:23");
+    }
 }

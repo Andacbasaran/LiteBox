@@ -1,12 +1,15 @@
 import Foundation
 import SwiftUI
 import AppKit
+import CryptoKit
 
 struct ReleaseUpdate: Sendable, Equatable {
     let version: String
     let title: String
     let notes: String
     let zipURL: URL
+    let zipName: String
+    let sha256SumsURL: URL?
     let htmlURL: URL
 }
 
@@ -35,7 +38,7 @@ final class UpdateManager: ObservableObject {
     private let repo = "Andacbasaran/LiteBox"
 
     var currentVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.6.4"
     }
 
     init() {
@@ -82,11 +85,16 @@ final class UpdateManager: ObservableObject {
                 if let asset = zipAsset,
                    let zipURL = URL(string: asset.browser_download_url),
                    let htmlURL = URL(string: release.html_url) {
+                    let sumsURL = release.assets
+                        .first { $0.name.uppercased().contains("SHA256") }
+                        .flatMap { URL(string: $0.browser_download_url) }
                     availableUpdate = ReleaseUpdate(
                         version: remoteVersion,
                         title: release.name ?? "LiteBox v\(remoteVersion)",
                         notes: release.body ?? "",
                         zipURL: zipURL,
+                        zipName: asset.name,
+                        sha256SumsURL: sumsURL,
                         htmlURL: htmlURL
                     )
                     statusText = "Yeni sürüm hazır: v\(remoteVersion)"
@@ -133,6 +141,24 @@ final class UpdateManager: ObservableObject {
 
             let zipFile = workDir.appendingPathComponent("update.zip")
             try fm.moveItem(at: tempZip, to: zipFile)
+
+            // Verify SHA256 checksum against release SHA256SUMS.txt if published
+            if let sumsURL = update.sha256SumsURL {
+                statusText = "SHA256 bütünlüğü doğrulanıyor…"
+                let (sumsData, sumsResp) = try await URLSession.shared.data(from: sumsURL)
+                if let http = sumsResp as? HTTPURLResponse, http.statusCode == 200,
+                   let sumsText = String(data: sumsData, encoding: .utf8),
+                   let expectedHash = Self.extractExpectedSHA256(from: sumsText, filename: update.zipName) {
+                    let actualHash = try Self.sha256Hex(of: zipFile)
+                    guard actualHash.lowercased() == expectedHash.lowercased() else {
+                        throw NSError(
+                            domain: "LiteBoxUpdater",
+                            code: 4,
+                            userInfo: [NSLocalizedDescriptionKey: "SHA256 doğrulaması başarısız! İndirilen paket bozuk veya değiştirilmiş olabilir."]
+                        )
+                    }
+                }
+            }
 
             statusText = "Paket açılıyor…"
             let extractDir = workDir.appendingPathComponent("extracted")
@@ -186,6 +212,27 @@ final class UpdateManager: ObservableObject {
             lastError = error.localizedDescription
             statusText = nil
         }
+    }
+
+    static func sha256Hex(of fileURL: URL) throws -> String {
+        let data = try Data(contentsOf: fileURL)
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func extractExpectedSHA256(from sumsText: String, filename: String) -> String? {
+        for line in sumsText.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            let parts = trimmed.split(whereSeparator: { $0.isWhitespace })
+            guard parts.count >= 2 else { continue }
+            let hash = String(parts[0])
+            let name = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+            if name == filename || name.hasSuffix("/\(filename)") {
+                return hash
+            }
+        }
+        return nil
     }
 
     static func isNewer(remote: String, current: String) -> Bool {

@@ -31,21 +31,40 @@ fn parse_host_port(port_val: &Value) -> Option<u16> {
         return u16::try_from(n).ok();
     }
     if let Some(s) = port_val.as_str() {
-        // Formats: "8080:80", "127.0.0.1:3307:3306", "6379:6379/tcp", "8000"
+        // Formats: "8080:80", "127.0.0.1:3307:3306", "6379:6379/tcp", "8000", "${APP_PORT:-8090}:80"
         let clean = s.split('/').next().unwrap_or(s);
-        let parts: Vec<&str> = clean.split(':').collect();
+        // Split on ':' while respecting ${...} blocks so ":-" inside env defaults isn't split
+        let mut parts: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut brace_depth = 0usize;
+        for ch in clean.chars() {
+            match ch {
+                '{' => {
+                    brace_depth += 1;
+                    cur.push(ch);
+                }
+                '}' => {
+                    brace_depth = brace_depth.saturating_sub(1);
+                    cur.push(ch);
+                }
+                ':' if brace_depth == 0 => {
+                    parts.push(std::mem::take(&mut cur));
+                }
+                _ => cur.push(ch),
+            }
+        }
+        parts.push(cur);
+
         let candidate = match parts.len() {
-            1 => parts[0],
-            2 => parts[0],
-            3 => parts[1],
+            1 => parts[0].as_str(),
+            2 => parts[0].as_str(),
+            3 => parts[1].as_str(),
             _ => return None,
         };
         // Handle ${PORT:-8080} syntax
-        if candidate.contains(":-") {
-            if let Some(after) = candidate.split(":-").nth(1) {
-                let digits = after.trim_end_matches('}');
-                return digits.parse::<u16>().ok();
-            }
+        if let Some((_, after)) = candidate.split_once(":-") {
+            let digits = after.trim_end_matches('}');
+            return digits.parse::<u16>().ok();
         }
         return candidate.parse::<u16>().ok();
     }
@@ -246,6 +265,7 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
         id: slugify(&project_name),
         name: project_name,
         path: project_dir.to_string_lossy().to_string(),
+        domain: None,
         auto_sleep_minutes: 0,
         php,
         mysql,
@@ -253,5 +273,26 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
         redis,
         mailpit,
         phpmyadmin,
+        workers: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_host_port_variants() {
+        assert_eq!(parse_host_port(&Value::String("8080:80".into())), Some(8080));
+        assert_eq!(parse_host_port(&Value::String("127.0.0.1:3307:3306".into())), Some(3307));
+        assert_eq!(parse_host_port(&Value::String("${APP_PORT:-8090}:80".into())), Some(8090));
+        assert_eq!(parse_host_port(&Value::String("6379:6379/tcp".into())), Some(6379));
+    }
+
+    #[test]
+    fn test_extract_php_version_variants() {
+        assert_eq!(extract_php_version("php:8.3-fpm"), "8.3");
+        assert_eq!(extract_php_version("laravelsail/php82-composer:latest"), "8.2");
+        assert_eq!(extract_php_version("nginx:alpine"), "auto");
+    }
 }

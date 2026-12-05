@@ -8,9 +8,9 @@ mod services;
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use config::{
-    add_or_update_project, find_project, generate_env_snippet, load_registry, remove_project,
-    slugify, MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig,
-    ProjectConfig, RedisConfig,
+    add_or_update_project, find_project, generate_env_snippet, load_registry, load_settings,
+    normalize_domain, remove_project, save_settings, slugify, MailpitConfig, MysqlConfig,
+    PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig, WorkerConfig,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -48,6 +48,14 @@ struct AddArgs {
     php_memory: String,
     #[arg(long)]
     docroot: Option<String>,
+    #[arg(long)]
+    domain: Option<String>,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    php_xdebug: bool,
+    #[arg(long)]
+    php_custom_ini: Option<String>,
+    #[arg(long)]
+    workers_json: Option<String>,
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     mysql: bool,
     #[arg(long, default_value_t = 3306)]
@@ -208,13 +216,24 @@ enum Commands {
         action: String,
     },
 
-    /// Internal lightweight TCP forwarder for privileged ports (< 1024)
+    /// Get or update global LiteBox security & network settings
+    Settings {
+        #[arg(long, action = clap::ArgAction::Set)]
+        allow_lan: Option<bool>,
+    },
+
+    /// Sync configured .test project domains to /etc/hosts and reverse-proxy routes
+    SyncHosts,
+
+    /// Internal lightweight Host-aware TCP/HTTP reverse proxy for privileged ports (< 1024)
     #[command(hide = true)]
     Proxy {
         #[arg(long)]
         listen: String,
         #[arg(long)]
         target: String,
+        #[arg(long)]
+        routes: Option<String>,
     },
 }
 
@@ -384,6 +403,10 @@ fn run(cli: Cli) -> Result<()> {
                 php_port,
                 php_memory,
                 docroot,
+                domain,
+                php_xdebug,
+                php_custom_ini,
+                workers_json,
                 mysql,
                 mysql_port,
                 mysql_buffer_pool,
@@ -408,10 +431,22 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 slugify(&id)
             };
+            let existing_workers = load_registry()
+                .ok()
+                .and_then(|r| r.projects.into_iter().find(|p| p.id == project_id))
+                .map(|p| p.workers)
+                .unwrap_or_default();
+            let workers: Vec<WorkerConfig> = if let Some(ref raw_w) = workers_json {
+                serde_json::from_str(raw_w).unwrap_or(existing_workers)
+            } else {
+                existing_workers
+            };
+            let normalized_domain = domain.as_deref().and_then(normalize_domain);
             let cfg = ProjectConfig {
                 id: project_id,
                 name,
                 path,
+                domain: normalized_domain,
                 auto_sleep_minutes: auto_sleep,
                 php: PhpConfig {
                     enabled: php,
@@ -419,6 +454,8 @@ fn run(cli: Cli) -> Result<()> {
                     port: php_port,
                     memory_limit: php_memory,
                     docroot,
+                    xdebug: php_xdebug,
+                    custom_ini: php_custom_ini.filter(|s| !s.trim().is_empty()),
                 },
                 mysql: MysqlConfig {
                     enabled: mysql,
@@ -447,8 +484,10 @@ fn run(cli: Cli) -> Result<()> {
                     enabled: phpmyadmin,
                     port: phpmyadmin_port,
                 },
+                workers,
             };
             let saved = add_or_update_project(cfg)?;
+            let _ = services::sync_proxy_routes();
             if cli.json {
                 println!("{}", serde_json::to_string(&saved)?);
             } else {
@@ -635,8 +674,32 @@ fn run(cli: Cli) -> Result<()> {
                 other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
             }
         }
-        Commands::Proxy { listen, target } => {
-            services::run_tcp_proxy(&listen, &target)?;
+        Commands::Settings { allow_lan } => {
+            let mut settings = load_settings();
+            if let Some(val) = allow_lan {
+                settings.allow_lan_access = val;
+                save_settings(&settings)?;
+            }
+            if cli.json {
+                println!("{}", serde_json::to_string(&settings)?);
+            } else {
+                println!(
+                    "LAN Access (0.0.0.0): {}",
+                    if settings.allow_lan_access { "enabled" } else { "disabled (127.0.0.1 only)" }
+                );
+            }
+        }
+        Commands::SyncHosts => {
+            services::sync_proxy_routes()?;
+            let domains = services::sync_hosts_file()?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "domains": domains }));
+            } else {
+                println!("Synced {} domain(s) to /etc/hosts.", domains.len());
+            }
+        }
+        Commands::Proxy { listen, target, routes } => {
+            services::run_tcp_proxy(&listen, &target, routes.as_deref())?;
         }
     }
     Ok(())

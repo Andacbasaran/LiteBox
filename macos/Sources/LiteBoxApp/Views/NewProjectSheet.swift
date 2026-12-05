@@ -9,6 +9,7 @@ struct NewProjectSheet: View {
 
     @State private var name = ""
     @State private var path = ""
+    @State private var domain = ""
     @State private var autoSleepMinutes = 0
 
     @State private var phpEnabled = true
@@ -16,6 +17,12 @@ struct NewProjectSheet: View {
     @State private var phpPort = "8000"
     @State private var phpMemory = "128M"
     @State private var docroot = ""
+    @State private var phpXdebug = false
+    @State private var phpCustomIni = ""
+
+    @State private var workers: [WorkerConfig] = []
+    @State private var newWorkerName = ""
+    @State private var newWorkerCmd = ""
 
     @State private var mysqlEnabled = true
     @State private var mysqlPort = "3306"
@@ -84,6 +91,7 @@ struct NewProjectSheet: View {
                         TextField("Proje Klasörü", text: $path)
                         Button("Seç...") { pickFolder() }
                     }
+                    TextField("Özel Yerel Alan Adı (opsiyonel, örn: shop.test)", text: $domain)
                     Picker("Otomatik Uyku (Opsiyonel)", selection: $autoSleepMinutes) {
                         Text("Kapalı (Varsayılan)").tag(0)
                         Text("15 dakika sonra").tag(15)
@@ -108,6 +116,9 @@ struct NewProjectSheet: View {
                             Text("512M").tag("512M")
                         }
                         TextField("Document Root (opsiyonel, örn: public)", text: $docroot)
+                        Toggle("Xdebug Aktif (xdebug.mode=debug)", isOn: $phpXdebug)
+                        TextField("Özel php.ini ayarları (opsiyonel, örn: max_execution_time=120)", text: $phpCustomIni, axis: .vertical)
+                            .lineLimit(2...4)
                     }
                 }
 
@@ -165,6 +176,58 @@ struct NewProjectSheet: View {
                         TextField("Web UI Port", text: $phpmyadminPort)
                     }
                 }
+
+                Section {
+                    ForEach(Array(workers.enumerated()), id: \.offset) { idx, w in
+                        HStack {
+                            Toggle("", isOn: Binding(
+                                get: { workers[idx].enabled },
+                                set: { workers[idx].enabled = $0 }
+                            ))
+                            .labelsHidden()
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(w.name).font(.callout.weight(.medium))
+                                Text(w.command).font(.caption.monospaced()).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                workers.remove(at: idx)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        TextField("Ad (örn: vite)", text: $newWorkerName)
+                            .frame(width: 110)
+                        TextField("Komut (örn: npm run dev)", text: $newWorkerCmd)
+                        Button("Ekle") {
+                            let wn = newWorkerName.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let wc = newWorkerCmd.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !wn.isEmpty && !wc.isEmpty {
+                                workers.append(WorkerConfig(name: wn, command: wc, enabled: true))
+                                newWorkerName = ""
+                                newWorkerCmd = ""
+                            }
+                        }
+                        .disabled(newWorkerName.trimmingCharacters(in: .whitespaces).isEmpty || newWorkerCmd.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                } header: {
+                    Text("Arka Plan Komutları (Workers)")
+                } footer: {
+                    HStack(spacing: 8) {
+                        Text("Hızlı ekle:")
+                        Button("+ Vite") {
+                            workers.append(WorkerConfig(name: "vite", command: "npm run dev", enabled: true))
+                        }
+                        .buttonStyle(.link)
+                        Button("+ Laravel Queue") {
+                            workers.append(WorkerConfig(name: "queue", command: "php artisan queue:work --tries=3", enabled: true))
+                        }
+                        .buttonStyle(.link)
+                    }
+                }
             }
             .formStyle(.grouped)
 
@@ -183,12 +246,15 @@ struct NewProjectSheet: View {
                             id: existing?.id ?? "",
                             name: cleanName,
                             path: cleanPath,
+                            domain: domain,
                             autoSleepMinutes: autoSleepMinutes,
                             phpEnabled: phpEnabled,
                             phpVersion: phpVersion,
                             phpPort: Int(phpPort) ?? 8000,
                             phpMemory: phpMemory,
                             docroot: docroot,
+                            phpXdebug: phpXdebug,
+                            phpCustomIni: phpCustomIni,
                             mysqlEnabled: mysqlEnabled,
                             mysqlPort: Int(mysqlPort) ?? 3306,
                             mysqlBufferPool: mysqlBufferPool,
@@ -205,7 +271,8 @@ struct NewProjectSheet: View {
                             mailpitSmtpPort: Int(mailpitSmtpPort) ?? 1025,
                             mailpitUiPort: Int(mailpitUiPort) ?? 8025,
                             phpmyadminEnabled: phpmyadminEnabled,
-                            phpmyadminPort: Int(phpmyadminPort) ?? 8080
+                            phpmyadminPort: Int(phpmyadminPort) ?? 8080,
+                            workers: workers
                         )
                         dismiss()
                     }
@@ -221,12 +288,16 @@ struct NewProjectSheet: View {
             if let e = existing {
                 name = e.name
                 path = e.path
+                domain = e.domain ?? ""
                 autoSleepMinutes = e.auto_sleep_minutes
                 phpEnabled = e.php.enabled
                 phpVersion = e.php.version
                 phpPort = String(e.php.port)
                 phpMemory = e.php.memory_limit
                 docroot = e.php.docroot ?? ""
+                phpXdebug = e.php.xdebug ?? false
+                phpCustomIni = e.php.custom_ini ?? ""
+                workers = e.workers ?? []
                 mysqlEnabled = e.mysql.enabled
                 mysqlPort = String(e.mysql.port)
                 mysqlBufferPool = e.mysql.buffer_pool_size

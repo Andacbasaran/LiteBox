@@ -14,6 +14,10 @@ pub struct PhpConfig {
     pub memory_limit: String,
     #[serde(default)]
     pub docroot: Option<String>,
+    #[serde(default)]
+    pub xdebug: bool,
+    #[serde(default)]
+    pub custom_ini: Option<String>,
 }
 
 fn default_php_memory() -> String {
@@ -28,6 +32,8 @@ impl Default for PhpConfig {
             port: 8000,
             memory_limit: default_php_memory(),
             docroot: None,
+            xdebug: false,
+            custom_ini: None,
         }
     }
 }
@@ -148,10 +154,32 @@ impl Default for PhpMyAdminConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerConfig {
+    pub name: String,
+    pub command: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GlobalSettings {
+    /// When false (default), MySQL, Redis, and PHP bind to 127.0.0.1 only for LAN safety.
+    /// When true, services bind to 0.0.0.0 so devices on the local network can connect.
+    #[serde(default)]
+    pub allow_lan_access: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectConfig {
     pub id: String,
     pub name: String,
     pub path: String,
+    #[serde(default)]
+    pub domain: Option<String>,
     #[serde(default)]
     pub auto_sleep_minutes: u32, // 0 = disabled
     #[serde(default)]
@@ -166,6 +194,8 @@ pub struct ProjectConfig {
     pub mailpit: MailpitConfig,
     #[serde(default)]
     pub phpmyadmin: PhpMyAdminConfig,
+    #[serde(default)]
+    pub workers: Vec<WorkerConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -182,6 +212,62 @@ pub fn litebox_home() -> Result<PathBuf> {
 
 pub fn registry_path() -> Result<PathBuf> {
     Ok(litebox_home()?.join("registry.json"))
+}
+
+pub fn settings_path() -> Result<PathBuf> {
+    Ok(litebox_home()?.join("settings.json"))
+}
+
+pub fn routes_path() -> Result<PathBuf> {
+    Ok(litebox_home()?.join("routes.json"))
+}
+
+pub fn load_settings() -> GlobalSettings {
+    let Ok(path) = settings_path() else {
+        return GlobalSettings::default();
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_settings(settings: &GlobalSettings) -> Result<()> {
+    let path = settings_path()?;
+    let json = serde_json::to_string_pretty(settings)?;
+    fs::write(&path, json).with_context(|| format!("Failed to write {}", path.display()))?;
+    Ok(())
+}
+
+pub fn bind_host() -> &'static str {
+    if load_settings().allow_lan_access {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    }
+}
+
+pub fn normalize_domain(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .trim()
+        .to_ascii_lowercase()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        .collect();
+    let trimmed = cleaned.trim_matches('.').trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.contains('.') {
+        Some(trimmed)
+    } else {
+        Some(format!("{}.test", trimmed))
+    }
 }
 
 pub fn project_data_dir(project_id: &str) -> Result<PathBuf> {
@@ -387,7 +473,15 @@ pub fn generate_env_snippet(project: &ProjectConfig) -> String {
     let mut lines = Vec::new();
     lines.push(format!("# LiteBox .env for {}", project.name));
     if project.php.enabled {
-        lines.push(format!("APP_URL=http://127.0.0.1:{}", project.php.port));
+        if let Some(ref domain) = project.domain {
+            if !domain.trim().is_empty() {
+                lines.push(format!("APP_URL=http://{}", domain.trim()));
+            } else {
+                lines.push(format!("APP_URL=http://127.0.0.1:{}", project.php.port));
+            }
+        } else {
+            lines.push(format!("APP_URL=http://127.0.0.1:{}", project.php.port));
+        }
     }
     if project.mysql.enabled {
         lines.push("DB_CONNECTION=mysql".to_string());
@@ -434,6 +528,7 @@ mod tests {
             id: "shop".to_string(),
             name: "Shop".to_string(),
             path: "/tmp".to_string(),
+            domain: None,
             auto_sleep_minutes: 0,
             php: PhpConfig {
                 enabled: true,
@@ -454,6 +549,7 @@ mod tests {
             },
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            workers: Vec::new(),
         };
         let env = generate_env_snippet(&proj);
         assert!(env.contains("APP_URL=http://127.0.0.1:8081"));
@@ -461,5 +557,12 @@ mod tests {
         assert!(env.contains("DB_PORT=3307"));
         assert!(env.contains("DB_DATABASE=shop_db"));
         assert!(env.contains("REDIS_PORT=6380"));
+    }
+
+    #[test]
+    fn test_normalize_domain() {
+        assert_eq!(normalize_domain("myapp"), Some("myapp.test".to_string()));
+        assert_eq!(normalize_domain("https://Shop.TEST/admin"), Some("shop.test".to_string()));
+        assert_eq!(normalize_domain("   "), None);
     }
 }

@@ -6,6 +6,19 @@ struct PhpConfig: Codable, Sendable, Hashable {
     var port: Int
     var memory_limit: String
     var docroot: String?
+    var xdebug: Bool?
+    var custom_ini: String?
+}
+
+struct WorkerConfig: Codable, Sendable, Hashable, Identifiable {
+    var id: String { "\(name)-\(command)" }
+    var name: String
+    var command: String
+    var enabled: Bool
+}
+
+struct GlobalSettings: Codable, Sendable, Equatable {
+    var allow_lan_access: Bool
 }
 
 struct MysqlConfig: Codable, Sendable, Hashable {
@@ -44,6 +57,7 @@ struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var id: String
     var name: String
     var path: String
+    var domain: String?
     var auto_sleep_minutes: Int
     var php: PhpConfig
     var mysql: MysqlConfig
@@ -51,6 +65,7 @@ struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var redis: RedisConfig
     var mailpit: MailpitConfig
     var phpmyadmin: PhpMyAdminConfig
+    var workers: [WorkerConfig]?
 }
 
 struct ProcessMetrics: Codable, Sendable, Hashable {
@@ -122,11 +137,17 @@ struct RuntimeReport: Codable, Sendable {
     var brew_installed: Bool
     var brew_path: String?
     var php_versions: [BinaryInfo]
+    var php_extensions: [String]?
     var mysql: BinaryInfo
     var postgres: BinaryInfo
     var redis: BinaryInfo
     var mailpit: BinaryInfo
     var phpmyadmin: BinaryInfo
+}
+
+struct SyncHostsResponse: Codable, Sendable {
+    var ok: Bool
+    var domains: [String]
 }
 
 struct LogsResponse: Codable, Sendable {

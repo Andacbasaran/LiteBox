@@ -22,6 +22,8 @@ struct GeneralSettingsView: View {
     @State private var port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
     @State private var port80Busy = false
     @State private var port80Error: String?
+    @State private var allowLanAccess = false
+    @State private var lanBusy = false
 
     var body: some View {
         Form {
@@ -78,6 +80,29 @@ struct GeneralSettingsView: View {
                 Text("Port 80")
             } footer: {
                 Text("Etkinleştirildiğinde tek seferlik yönetici izniyle hafif bir sistem köprüsü kurar; port 80 projelerini başlatıp durdururken bir daha şifre istemez.")
+            }
+
+            Section {
+                Toggle("Yerel ağ (LAN) erişimine izin ver (0.0.0.0)", isOn: Binding(
+                    get: { allowLanAccess },
+                    set: { enable in
+                        lanBusy = true
+                        Task {
+                            if let updated = try? await CoreBridge.shared.run(
+                                ["settings", "--allow-lan", enable ? "true" : "false"],
+                                as: GlobalSettings.self
+                            ) {
+                                allowLanAccess = updated.allow_lan_access
+                            }
+                            lanBusy = false
+                        }
+                    }
+                ))
+                .disabled(lanBusy)
+            } header: {
+                Text("Ağ Güvenliği")
+            } footer: {
+                Text("Kapalıyken (önerilen) PHP, MySQL ve Redis yalnızca bu Mac'ten (127.0.0.1) erişilebilir. Açıldığında aynı Wi-Fi ağındaki cihazlar bağlanabilir (yeniden başlatma gerekir).")
             }
 
             Section {
@@ -145,6 +170,11 @@ struct GeneralSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .task {
+            if let s = try? await CoreBridge.shared.run(["settings"], as: GlobalSettings.self) {
+                allowLanAccess = s.allow_lan_access
+            }
+        }
     }
 }
 

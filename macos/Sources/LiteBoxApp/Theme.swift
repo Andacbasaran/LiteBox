@@ -23,6 +23,10 @@ struct ServiceStyle {
         case "phpmyadmin":
             return ServiceStyle(title: "phpMyAdmin", symbol: "tablecells.fill", tint: .orange)
         default:
+            if name.hasPrefix("worker:") {
+                let label = String(name.dropFirst("worker:".count))
+                return ServiceStyle(title: label, symbol: "terminal.fill", tint: .purple)
+            }
             return ServiceStyle(title: name.capitalized, symbol: "gearshape.fill", tint: .gray)
         }
     }

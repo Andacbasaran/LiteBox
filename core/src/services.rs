@@ -1,10 +1,11 @@
 use crate::config::{
-    add_or_update_project, collect_registered_ports, ensure_project_dirs, find_free_port,
-    generate_env_snippet, litebox_home, load_registry, ProjectConfig,
+    add_or_update_project, bind_host, collect_registered_ports, ensure_project_dirs,
+    find_free_port, generate_env_snippet, litebox_home, load_registry, routes_path, slugify,
+    ProjectConfig, WorkerConfig,
 };
 use crate::detect::{
     detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
-    find_mysqldump, find_postgres_bin_dir, resolve_php_binary,
+    find_mysqldump, find_postgres_bin_dir, homebrew_prefix, resolve_php_binary,
 };
 use crate::metrics::{
     dir_size_mb_cached, is_pid_alive, is_port_busy, read_pid_file, HostVmUsage, ProcessMetrics,
@@ -12,7 +13,9 @@ use crate::metrics::{
 };
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -77,16 +80,47 @@ fn read_started_at(pids_dir: &Path) -> Option<u64> {
         .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
+const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024; // 10 MB rotation threshold
+const TAIL_READ_BYTES: u64 = 64 * 1024; // Read at most last 64 KB for log tailing
+
+fn rotate_log_if_needed(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() > MAX_LOG_BYTES {
+            let rotated = path.with_extension("log.1");
+            let _ = fs::remove_file(&rotated);
+            let _ = fs::rename(path, rotated);
+        }
+    }
+}
+
 fn tail_file(path: &Path, max_lines: usize) -> String {
-    let Ok(content) = fs::read_to_string(path) else {
+    let Ok(mut file) = File::open(path) else {
         return String::new();
     };
-    let lines: Vec<&str> = content.lines().collect();
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if len == 0 {
+        return String::new();
+    }
+    let seek_pos = len.saturating_sub(TAIL_READ_BYTES);
+    if seek_pos > 0 && file.seek(SeekFrom::Start(seek_pos)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::with_capacity((len - seek_pos) as usize);
+    if file.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    let content = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = content.lines().collect();
+    // If we started mid-file, drop the potentially partial first line
+    if seek_pos > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
 }
 
 fn spawn_detached(mut cmd: Command, log_path: &Path) -> Result<u32> {
+    rotate_log_if_needed(log_path);
     let out_file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -203,8 +237,109 @@ pub fn is_port80_helper_installed() -> bool {
     Path::new(PORT80_PLIST).exists()
 }
 
+pub fn sync_proxy_routes() -> Result<()> {
+    let reg = load_registry().unwrap_or_default();
+    let mut routes: HashMap<String, String> = HashMap::new();
+    for p in &reg.projects {
+        if !p.php.enabled {
+            continue;
+        }
+        if let Some(ref domain) = p.domain {
+            let clean = domain.trim().to_ascii_lowercase();
+            if !clean.is_empty() {
+                let target_port = if p.php.port < 1024 {
+                    18000u16.saturating_add(p.php.port)
+                } else {
+                    p.php.port
+                };
+                routes.insert(clean, format!("127.0.0.1:{}", target_port));
+            }
+        }
+    }
+    let path = routes_path()?;
+    let json = serde_json::to_string_pretty(&routes)?;
+    fs::write(&path, json)?;
+    Ok(())
+}
+
+pub fn sync_hosts_file() -> Result<Vec<String>> {
+    let reg = load_registry()?;
+    let mut domains: Vec<String> = reg
+        .projects
+        .iter()
+        .filter_map(|p| p.domain.as_ref())
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+    domains.sort();
+    domains.dedup();
+
+    let hosts_path = Path::new("/etc/hosts");
+    let existing = fs::read_to_string(hosts_path).unwrap_or_default();
+    let begin_marker = "# >>> LiteBox Managed Hosts";
+    let end_marker = "# <<< LiteBox Managed Hosts";
+
+    let mut kept_lines: Vec<&str> = Vec::new();
+    let mut inside = false;
+    for line in existing.lines() {
+        if line.trim() == begin_marker {
+            inside = true;
+            continue;
+        }
+        if line.trim() == end_marker {
+            inside = false;
+            continue;
+        }
+        if !inside {
+            kept_lines.push(line);
+        }
+    }
+
+    let mut next_content = kept_lines.join("\n").trim_end().to_string();
+    next_content.push('\n');
+    if !domains.is_empty() {
+        next_content.push('\n');
+        next_content.push_str(begin_marker);
+        next_content.push('\n');
+        for d in &domains {
+            next_content.push_str(&format!("127.0.0.1 {}\n", d));
+        }
+        next_content.push_str(end_marker);
+        next_content.push('\n');
+    }
+
+    if existing == next_content {
+        return Ok(domains);
+    }
+
+    let tmp_hosts = litebox_home()?.join("hosts.tmp");
+    fs::write(&tmp_hosts, &next_content)?;
+    let sh_cmd = format!(
+        "cp '{}' /etc/hosts && chmod 644 /etc/hosts && dscacheutil -flushcache",
+        tmp_hosts.display().to_string().replace('\'', "'\\''")
+    );
+    let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let osa = Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            &format!("do shell script \"{}\" with administrator privileges", escaped),
+        ])
+        .output()
+        .context("/etc/hosts güncellenemedi")?;
+    let _ = fs::remove_file(&tmp_hosts);
+    if !osa.status.success() {
+        bail!(
+            "/etc/hosts güncellenemedi: {}",
+            String::from_utf8_lossy(&osa.stderr)
+        );
+    }
+    Ok(domains)
+}
+
 pub fn install_port80_helper() -> Result<()> {
     let self_bin = std::env::current_exe().context("Could not locate litebox binary")?;
+    let routes_file = routes_path()?;
+    let _ = sync_proxy_routes();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -220,6 +355,8 @@ pub fn install_port80_helper() -> Result<()> {
         <string>0.0.0.0:80</string>
         <string>--target</string>
         <string>127.0.0.1:18080</string>
+        <string>--routes</string>
+        <string>{1}</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -228,7 +365,8 @@ pub fn install_port80_helper() -> Result<()> {
 </dict>
 </plist>
 "#,
-        PORT80_HELPER_BIN
+        PORT80_HELPER_BIN,
+        routes_file.display()
     );
     let tmp_plist = litebox_home()?.join("com.abasaran.litebox.port80.plist");
     fs::write(&tmp_plist, plist)?;
@@ -364,10 +502,11 @@ require $docroot . '/index.php';
     } else {
         (project.php.port, false)
     };
+    let host = bind_host();
     let addr = if needs_proxy {
         format!("127.0.0.1:{}", php_port)
     } else {
-        format!("0.0.0.0:{}", php_port)
+        format!("{}:{}", host, php_port)
     };
 
     let mut cmd = Command::new(&php_bin);
@@ -383,11 +522,32 @@ require $docroot . '/index.php';
         .arg("-d")
         .arg("upload_max_filesize=64M")
         .arg("-d")
-        .arg("post_max_size=64M")
-        .arg("-S")
-        .arg(&addr)
-        .arg("-t")
-        .arg(&docroot);
+        .arg("post_max_size=64M");
+
+    if project.php.xdebug {
+        cmd.arg("-d")
+            .arg("xdebug.mode=debug")
+            .arg("-d")
+            .arg("xdebug.start_with_request=yes");
+    } else {
+        cmd.arg("-d").arg("xdebug.mode=off");
+    }
+
+    if let Some(ref custom_ini) = project.php.custom_ini {
+        for line in custom_ini.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty()
+                || trimmed.starts_with(';')
+                || trimmed.starts_with('#')
+                || !trimmed.contains('=')
+            {
+                continue;
+            }
+            cmd.arg("-d").arg(trimmed);
+        }
+    }
+
+    cmd.arg("-S").arg(&addr).arg("-t").arg(&docroot);
     if use_router {
         cmd.arg(&router_path);
     }
@@ -397,6 +557,7 @@ require $docroot . '/index.php';
     fs::write(&pfile, pid.to_string())?;
     touch_started_at(&dirs.pids_dir);
     verify_started(pid, &lfile, 350, "PHP")?;
+    let _ = sync_proxy_routes();
 
     if needs_proxy {
         if project.php.port == 80 {
@@ -446,18 +607,67 @@ require $docroot . '/index.php';
     Ok(pid)
 }
 
-/// Lightweight zero-dependency TCP proxy used to expose unprivileged PHP servers on port < 1024
-/// without triggering macOS TCC "Operation not permitted" errors on ~/Desktop or ~/Documents.
-pub fn run_tcp_proxy(listen: &str, target: &str) -> Result<()> {
+fn extract_http_host(buf: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(buf).ok()?;
+    for line in text.lines() {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, val)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("host") {
+                let host = val.trim().split(':').next().unwrap_or("").trim();
+                if !host.is_empty() {
+                    return Some(host.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn load_proxy_routes(routes_file: Option<&Path>) -> HashMap<String, String> {
+    let Some(path) = routes_file else {
+        return HashMap::new();
+    };
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<HashMap<String, String>>(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Lightweight zero-dependency Host-aware TCP/HTTP reverse proxy used to expose unprivileged PHP
+/// servers on port < 1024 AND route multiple `.test` project domains over Port 80 without
+/// triggering macOS TCC "Operation not permitted" errors on ~/Desktop or ~/Documents.
+pub fn run_tcp_proxy(listen: &str, target: &str, routes_file: Option<&str>) -> Result<()> {
     let listener = std::net::TcpListener::bind(listen)
         .with_context(|| format!("Failed to bind proxy on {}", listen))?;
     let target_owned = target.to_string();
-    for stream in listener.incoming().flatten() {
-        let tgt = target_owned.clone();
+    let routes_path_owned = routes_file.map(PathBuf::from);
+    for mut stream in listener.incoming().flatten() {
+        let default_tgt = target_owned.clone();
+        let rpath = routes_path_owned.clone();
         thread::spawn(move || {
-            let Ok(mut upstream) = std::net::TcpStream::connect(&tgt) else {
+            let mut initial_buf = [0u8; 4096];
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
+            let n = stream.read(&mut initial_buf).unwrap_or(0);
+            let _ = stream.set_read_timeout(None);
+
+            let mut resolved_tgt = default_tgt;
+            if n > 0 {
+                if let Some(host) = extract_http_host(&initial_buf[..n]) {
+                    let routes = load_proxy_routes(rpath.as_deref());
+                    if let Some(mapped) = routes.get(&host) {
+                        resolved_tgt = mapped.clone();
+                    }
+                }
+            }
+
+            let Ok(mut upstream) = std::net::TcpStream::connect(&resolved_tgt) else {
                 return;
             };
+            if n > 0 && upstream.write_all(&initial_buf[..n]).is_err() {
+                return;
+            }
             let Ok(mut client_r) = stream.try_clone() else {
                 return;
             };
@@ -521,6 +731,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
         }
     }
 
+    let host = bind_host();
     let cnf_content = format!(
         "[mysqld]\n\
          datadir={}\n\
@@ -528,7 +739,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          pid-file={}\n\
          log-error={}\n\
          port={}\n\
-         bind-address=0.0.0.0\n\
+         bind-address={}\n\
          sql_mode=NO_ENGINE_SUBSTITUTION\n\
          mysqlx=0\n\
          performance_schema=OFF\n\
@@ -543,6 +754,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
         pfile.display(),
         lfile.display(),
         project.mysql.port,
+        host,
         project.mysql.buffer_pool_size
     );
     fs::write(&my_cnf, cnf_content)?;
@@ -723,9 +935,11 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
     let lfile = log_file(&dirs.logs_dir, "redis");
     let conf_path = dirs.redis_dir.join("redis.conf");
 
+    let host = bind_host();
+    let protected_mode = if host == "127.0.0.1" { "yes" } else { "no" };
     let conf_content = format!(
-        "bind 0.0.0.0\n\
-         protected-mode no\n\
+        "bind {}\n\
+         protected-mode {}\n\
          port {}\n\
          dir {}\n\
          dbfilename dump.rdb\n\
@@ -734,6 +948,8 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
          maxmemory-policy allkeys-lru\n\
          logfile \"{}\"\n\
          daemonize no\n",
+        host,
+        protected_mode,
         project.redis.port,
         dirs.redis_dir.display(),
         project.redis.maxmemory,
@@ -892,9 +1108,51 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     Ok(pid)
 }
 
+fn worker_slug(name: &str) -> String {
+    format!("worker_{}", slugify(name))
+}
+
+pub fn start_worker(project: &ProjectConfig, worker: &WorkerConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let slug = worker_slug(&worker.name);
+    let pfile = pid_file(&dirs.pids_dir, &slug);
+    if let Some(pid) = read_pid_file(&pfile) {
+        if is_pid_alive(pid) {
+            return Ok(pid);
+        }
+    }
+
+    let lfile = log_file(&dirs.logs_dir, &slug);
+    let prefix = homebrew_prefix();
+    let existing_path = std::env::var("PATH").unwrap_or_default();
+    let path_env = format!(
+        "{}/bin:{}/sbin:/usr/local/bin:/usr/bin:/bin:{}",
+        prefix.display(),
+        prefix.display(),
+        existing_path
+    );
+
+    let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-lc")
+        .arg(&worker.command)
+        .current_dir(&project.path)
+        .env("PATH", path_env);
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 250, &format!("Worker '{}'", worker.name))?;
+    Ok(pid)
+}
+
 pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     let dirs = ensure_project_dirs(project_id)?;
-    let pfile = pid_file(&dirs.pids_dir, service);
+    let file_key = if let Some(wname) = service.strip_prefix("worker:") {
+        worker_slug(wname)
+    } else {
+        service.to_string()
+    };
+    let pfile = pid_file(&dirs.pids_dir, &file_key);
     let Some(pid) = read_pid_file(&pfile) else {
         return Ok(false);
     };
@@ -943,6 +1201,14 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
 }
 
 pub fn start_service(project: &ProjectConfig, service: &str) -> Result<u32> {
+    if let Some(wname) = service.strip_prefix("worker:") {
+        let worker = project
+            .workers
+            .iter()
+            .find(|w| w.name == wname || slugify(&w.name) == slugify(wname))
+            .ok_or_else(|| anyhow::anyhow!("Worker '{}' not found in project '{}'", wname, project.name))?;
+        return start_worker(project, worker);
+    }
     match service {
         "php" => start_php(project),
         "mysql" => start_mysql(project),
@@ -951,7 +1217,7 @@ pub fn start_service(project: &ProjectConfig, service: &str) -> Result<u32> {
         "mailpit" => start_mailpit(project),
         "phpmyadmin" => start_phpmyadmin(project),
         other => bail!(
-            "Unknown service '{}'. Expected php, mysql, postgres, redis, mailpit, or phpmyadmin.",
+            "Unknown service '{}'. Expected php, mysql, postgres, redis, mailpit, phpmyadmin, or worker:<name>.",
             other
         ),
     }
@@ -976,10 +1242,19 @@ pub fn start_project(project: &ProjectConfig) -> Result<ProjectStatus> {
     if project.phpmyadmin.enabled {
         start_phpmyadmin(project)?;
     }
+    for worker in &project.workers {
+        if worker.enabled && !worker.command.trim().is_empty() {
+            let _ = start_worker(project, worker);
+        }
+    }
+    let _ = sync_proxy_routes();
     project_status(project)
 }
 
 pub fn stop_project(project: &ProjectConfig) -> Result<ProjectStatus> {
+    for worker in &project.workers {
+        let _ = stop_service(&project.id, &format!("worker:{}", worker.name));
+    }
     for svc in ["phpmyadmin", "php", "mailpit", "redis", "postgres", "mysql"] {
         let _ = stop_service(&project.id, svc);
     }
@@ -997,6 +1272,29 @@ pub fn stop_all_projects() -> Result<()> {
     Ok(())
 }
 
+fn latest_activity_unix_secs(dirs: &crate::config::ProjectDirs) -> Option<u64> {
+    let mut latest = read_started_at(&dirs.pids_dir).unwrap_or(0);
+    if let Ok(entries) = fs::read_dir(&dirs.logs_dir) {
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata() {
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
+                        let secs = dur.as_secs();
+                        if secs > latest {
+                            latest = secs;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if latest == 0 {
+        None
+    } else {
+        Some(latest)
+    }
+}
+
 pub fn check_auto_sleep() -> Result<Vec<String>> {
     let reg = load_registry()?;
     let now = now_unix_secs();
@@ -1011,9 +1309,9 @@ pub fn check_auto_sleep() -> Result<Vec<String>> {
         if st.running_services == 0 {
             continue;
         }
-        if let Some(started) = read_started_at(&dirs.pids_dir) {
-            let elapsed_mins = now.saturating_sub(started) / 60;
-            if elapsed_mins >= u64::from(p.auto_sleep_minutes) {
+        if let Some(last_active) = latest_activity_unix_secs(&dirs) {
+            let idle_mins = now.saturating_sub(last_active) / 60;
+            if idle_mins >= u64::from(p.auto_sleep_minutes) {
                 let _ = stop_project(p);
                 slept.push(p.id.clone());
             }
@@ -1078,13 +1376,25 @@ pub fn project_status_with_snapshot(
         .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
 
-    let services = vec![
+    let mut services = vec![
         ServiceStatus {
             name: "php".to_string(),
             enabled: project.php.enabled,
             port: project.php.port,
-            memory_limit: project.php.memory_limit.clone(),
-            endpoint: format!("http://127.0.0.1:{}", project.php.port),
+            memory_limit: if project.php.xdebug {
+                format!("{} · Xdebug", project.php.memory_limit)
+            } else {
+                project.php.memory_limit.clone()
+            },
+            endpoint: if let Some(ref domain) = project.domain {
+                if !domain.trim().is_empty() {
+                    format!("http://{}", domain.trim())
+                } else {
+                    format!("http://127.0.0.1:{}", project.php.port)
+                }
+            } else {
+                format!("http://127.0.0.1:{}", project.php.port)
+            },
             port_conflict: project.php.enabled
                 && !php_metrics.running
                 && is_port_busy(if project.php.port == 80 && is_port80_helper_installed() {
@@ -1151,6 +1461,22 @@ pub fn project_status_with_snapshot(
         },
     ];
 
+    for w in &project.workers {
+        let slug = worker_slug(&w.name);
+        let w_metrics = read_pid_file(&pid_file(&dirs.pids_dir, &slug))
+            .map(|pid| snap.metrics_for(pid))
+            .unwrap_or_default();
+        services.push(ServiceStatus {
+            name: format!("worker:{}", w.name),
+            enabled: w.enabled,
+            port: 0,
+            memory_limit: "Worker".to_string(),
+            endpoint: w.command.clone(),
+            port_conflict: false,
+            metrics: w_metrics,
+        });
+    }
+
     let total_ram_mb: f64 =
         (services.iter().map(|s| s.metrics.rss_mb).sum::<f64>() * 10.0).round() / 10.0;
     let running_services = services.iter().filter(|s| s.metrics.running).count();
@@ -1189,6 +1515,68 @@ pub fn global_status() -> Result<GlobalStatus> {
     })
 }
 
+fn stream_dump_to_file(mut cmd: Command, out_path: &Path, label: &str) -> Result<u64> {
+    let is_gzip = out_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("gz"))
+        .unwrap_or(false);
+
+    let out_file = File::create(out_path)
+        .with_context(|| format!("SQL dosyası oluşturulamadı: {}", out_path.display()))?;
+
+    if is_gzip {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut dump_child = cmd
+            .spawn()
+            .with_context(|| format!("{} çalıştırılamadı", label))?;
+        let dump_stdout = dump_child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("{} stdout açılamadı", label))?;
+        let gzip_child = Command::new("/usr/bin/gzip")
+            .arg("-c")
+            .stdin(Stdio::from(dump_stdout))
+            .stdout(Stdio::from(out_file))
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("gzip çalıştırılamadı")?;
+
+        let dump_out = dump_child.wait_with_output()?;
+        let gzip_out = gzip_child.wait_with_output()?;
+        if !dump_out.status.success() {
+            let _ = fs::remove_file(out_path);
+            bail!(
+                "{} yedeği alınamadı (servisin çalıştığından emin olun): {}",
+                label,
+                String::from_utf8_lossy(&dump_out.stderr)
+            );
+        }
+        if !gzip_out.status.success() {
+            let _ = fs::remove_file(out_path);
+            bail!(
+                "gzip sıkıştırması başarısız: {}",
+                String::from_utf8_lossy(&gzip_out.stderr)
+            );
+        }
+    } else {
+        cmd.stdout(Stdio::from(out_file)).stderr(Stdio::piped());
+        let out = cmd
+            .output()
+            .with_context(|| format!("{} çalıştırılamadı", label))?;
+        if !out.status.success() {
+            let _ = fs::remove_file(out_path);
+            bail!(
+                "{} yedeği alınamadı (servisin çalıştığından emin olun): {}",
+                label,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    Ok(fs::metadata(out_path).map(|m| m.len()).unwrap_or(0))
+}
+
 pub fn db_dump(project: &ProjectConfig, out_path: &Path) -> Result<String> {
     if project.mysql.enabled {
         let mysqldump = find_mysqldump()
@@ -1208,19 +1596,11 @@ pub fn db_dump(project: &ProjectConfig, out_path: &Path) -> Result<String> {
             "--quick",
             &project.mysql.database,
         ]);
-        let output = cmd.output().context("mysqldump çalıştırılamadı")?;
-        if !output.status.success() {
-            bail!(
-                "MySQL yedeği alınamadı (servisin çalıştığından emin olun): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        fs::write(out_path, &output.stdout)
-            .with_context(|| format!("SQL dosyası yazılamadı: {}", out_path.display()))?;
+        let bytes = stream_dump_to_file(cmd, out_path, "MySQL")?;
         return Ok(format!(
             "MySQL '{}' veritabanı yedeklendi ({:.1} KB)",
             project.mysql.database,
-            output.stdout.len() as f64 / 1024.0
+            bytes as f64 / 1024.0
         ));
     }
 
@@ -1228,42 +1608,86 @@ pub fn db_dump(project: &ProjectConfig, out_path: &Path) -> Result<String> {
         let bin_dir = find_postgres_bin_dir()
             .ok_or_else(|| anyhow::anyhow!("pg_dump bulunamadı (Homebrew PostgreSQL gerekli)."))?;
         let pg_dump = bin_dir.join("pg_dump");
-        let output = Command::new(pg_dump)
-            .args([
-                "-h",
-                "127.0.0.1",
-                "-p",
-                &project.postgres.port.to_string(),
-                "-U",
-                &project.postgres.user,
-                &project.postgres.database,
-            ])
-            .output()
-            .context("pg_dump çalıştırılamadı")?;
-        if !output.status.success() {
-            bail!(
-                "PostgreSQL yedeği alınamadı (servisin çalıştığından emin olun): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        fs::write(out_path, &output.stdout)
-            .with_context(|| format!("SQL dosyası yazılamadı: {}", out_path.display()))?;
+        let mut cmd = Command::new(pg_dump);
+        cmd.args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &project.postgres.port.to_string(),
+            "-U",
+            &project.postgres.user,
+            &project.postgres.database,
+        ]);
+        let bytes = stream_dump_to_file(cmd, out_path, "PostgreSQL")?;
         return Ok(format!(
             "PostgreSQL '{}' veritabanı yedeklendi ({:.1} KB)",
             project.postgres.database,
-            output.stdout.len() as f64 / 1024.0
+            bytes as f64 / 1024.0
         ));
     }
 
     bail!("Bu projede etkin MySQL veya PostgreSQL veritabanı bulunamadı.");
 }
 
+fn stream_import_from_file(mut cmd: Command, sql_path: &Path, label: &str) -> Result<()> {
+    let is_gzip = sql_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("gz"))
+        .unwrap_or(false);
+
+    if is_gzip {
+        let mut gunzip = Command::new("/usr/bin/gzip")
+            .arg("-dc")
+            .arg(sql_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("gzip açılamadı")?;
+        let gunzip_out = gunzip
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("gzip stdout açılamadı"))?;
+        let import_out = cmd
+            .stdin(Stdio::from(gunzip_out))
+            .output()
+            .with_context(|| format!("{} import çalıştırılamadı", label))?;
+        let gz_res = gunzip.wait_with_output()?;
+        if !gz_res.status.success() {
+            bail!(
+                "Gzip dosyası okunamadı: {}",
+                String::from_utf8_lossy(&gz_res.stderr)
+            );
+        }
+        if !import_out.status.success() {
+            bail!(
+                "{} içe aktarma başarısız (servisin çalıştığından emin olun): {}",
+                label,
+                String::from_utf8_lossy(&import_out.stderr)
+            );
+        }
+    } else {
+        let file = File::open(sql_path)
+            .with_context(|| format!("SQL dosyası açılamadı: {}", sql_path.display()))?;
+        let output = cmd
+            .stdin(Stdio::from(file))
+            .output()
+            .with_context(|| format!("{} import çalıştırılamadı", label))?;
+        if !output.status.success() {
+            bail!(
+                "{} içe aktarma başarısız (servisin çalıştığından emin olun): {}",
+                label,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn db_import(project: &ProjectConfig, sql_path: &Path) -> Result<String> {
     if !sql_path.is_file() {
         bail!("SQL dosyası bulunamadı: {}", sql_path.display());
     }
-    let file = fs::File::open(sql_path)
-        .with_context(|| format!("SQL dosyası açılamadı: {}", sql_path.display()))?;
 
     if project.mysql.enabled {
         let mysql = find_mysql_client()
@@ -1276,15 +1700,8 @@ pub fn db_import(project: &ProjectConfig, sql_path: &Path) -> Result<String> {
         } else {
             cmd.args(["-h", "127.0.0.1", "-P", &project.mysql.port.to_string()]);
         }
-        cmd.args(["-u", "root", &project.mysql.database])
-            .stdin(Stdio::from(file));
-        let output = cmd.output().context("mysql import çalıştırılamadı")?;
-        if !output.status.success() {
-            bail!(
-                "MySQL içe aktarma başarısız (servisin çalıştığından emin olun): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        cmd.args(["-u", "root", &project.mysql.database]);
+        stream_import_from_file(cmd, sql_path, "MySQL")?;
         return Ok(format!(
             "'{}' MySQL '{}' veritabanına aktarıldı",
             sql_path.file_name().and_then(|s| s.to_str()).unwrap_or("dump.sql"),
@@ -1296,27 +1713,18 @@ pub fn db_import(project: &ProjectConfig, sql_path: &Path) -> Result<String> {
         let bin_dir = find_postgres_bin_dir()
             .ok_or_else(|| anyhow::anyhow!("psql bulunamadı (Homebrew PostgreSQL gerekli)."))?;
         let psql = bin_dir.join("psql");
-        let output = Command::new(psql)
-            .args([
-                "-h",
-                "127.0.0.1",
-                "-p",
-                &project.postgres.port.to_string(),
-                "-U",
-                &project.postgres.user,
-                "-d",
-                &project.postgres.database,
-                "-f",
-                &sql_path.to_string_lossy(),
-            ])
-            .output()
-            .context("psql import çalıştırılamadı")?;
-        if !output.status.success() {
-            bail!(
-                "PostgreSQL içe aktarma başarısız (servisin çalıştığından emin olun): {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        let mut cmd = Command::new(psql);
+        cmd.args([
+            "-h",
+            "127.0.0.1",
+            "-p",
+            &project.postgres.port.to_string(),
+            "-U",
+            &project.postgres.user,
+            "-d",
+            &project.postgres.database,
+        ]);
+        stream_import_from_file(cmd, sql_path, "PostgreSQL")?;
         return Ok(format!(
             "'{}' PostgreSQL '{}' veritabanına aktarıldı",
             sql_path.file_name().and_then(|s| s.to_str()).unwrap_or("dump.sql"),
@@ -1396,9 +1804,29 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
                 combined.push_str(&format!("=== {} ===\n{}\n\n", svc.to_uppercase(), text));
             }
         }
+        if let Ok(entries) = fs::read_dir(&dirs.logs_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with("worker_") && fname.ends_with(".log") {
+                    let text = tail_file(&entry.path(), lines / 4 + 10);
+                    if !text.is_empty() {
+                        let label = fname
+                            .trim_start_matches("worker_")
+                            .trim_end_matches(".log")
+                            .to_uppercase();
+                        combined.push_str(&format!("=== WORKER: {} ===\n{}\n\n", label, text));
+                    }
+                }
+            }
+        }
         return Ok(combined);
     }
-    Ok(tail_file(&log_file(&dirs.logs_dir, service), lines))
+    let file_key = if let Some(wname) = service.strip_prefix("worker:") {
+        worker_slug(wname)
+    } else {
+        service.to_string()
+    };
+    Ok(tail_file(&log_file(&dirs.logs_dir, &file_key), lines))
 }
 
 pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
@@ -1407,8 +1835,21 @@ pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
         for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"] {
             let _ = fs::write(log_file(&dirs.logs_dir, svc), "");
         }
+        if let Ok(entries) = fs::read_dir(&dirs.logs_dir) {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if fname.starts_with("worker_") && fname.ends_with(".log") {
+                    let _ = fs::write(entry.path(), "");
+                }
+            }
+        }
     } else {
-        let _ = fs::write(log_file(&dirs.logs_dir, service), "");
+        let file_key = if let Some(wname) = service.strip_prefix("worker:") {
+            worker_slug(wname)
+        } else {
+            service.to_string()
+        };
+        let _ = fs::write(log_file(&dirs.logs_dir, &file_key), "");
     }
     Ok(())
 }
@@ -1441,5 +1882,27 @@ mod tests {
         assert_eq!(detect_absolute_php_writable_path(&dir), None);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_extract_http_host_strips_port_and_lowercases() {
+        let req = b"GET / HTTP/1.1\r\nHost: Shop.TEST:80\r\nUser-Agent: curl\r\n\r\n";
+        assert_eq!(extract_http_host(req), Some("shop.test".to_string()));
+
+        let req_no_port = b"GET /api HTTP/1.1\r\nhost: api.local.test\r\n\r\n";
+        assert_eq!(extract_http_host(req_no_port), Some("api.local.test".to_string()));
+
+        let req_missing = b"GET / HTTP/1.1\r\nAccept: */*\r\n\r\n";
+        assert_eq!(extract_http_host(req_missing), None);
+    }
+
+    #[test]
+    fn test_tail_file_returns_last_n_lines() {
+        let p = std::env::temp_dir().join(format!("litebox_tail_{}.log", std::process::id()));
+        let content: String = (1..=50).map(|i| format!("line-{}\n", i)).collect();
+        fs::write(&p, content).unwrap();
+        let tailed = tail_file(&p, 3);
+        assert_eq!(tailed, "line-48\nline-49\nline-50");
+        let _ = fs::remove_file(&p);
     }
 }

@@ -237,12 +237,15 @@ final class AppState: ObservableObject {
         id: String = "",
         name: String,
         path: String,
+        domain: String = "",
         autoSleepMinutes: Int,
         phpEnabled: Bool,
         phpVersion: String,
         phpPort: Int,
         phpMemory: String,
         docroot: String,
+        phpXdebug: Bool = false,
+        phpCustomIni: String = "",
         mysqlEnabled: Bool,
         mysqlPort: Int,
         mysqlBufferPool: String,
@@ -259,7 +262,8 @@ final class AppState: ObservableObject {
         mailpitSmtpPort: Int,
         mailpitUiPort: Int,
         phpmyadminEnabled: Bool,
-        phpmyadminPort: Int
+        phpmyadminPort: Int,
+        workers: [WorkerConfig] = []
     ) async {
         await performAction("Proje kaydediliyor...") {
             var args = [
@@ -271,6 +275,7 @@ final class AppState: ObservableObject {
                 "--php-version", phpVersion,
                 "--php-port", String(phpPort),
                 "--php-memory", phpMemory,
+                "--php-xdebug", phpXdebug ? "true" : "false",
                 "--mysql", mysqlEnabled ? "true" : "false",
                 "--mysql-port", String(mysqlPort),
                 "--mysql-buffer-pool", mysqlBufferPool,
@@ -292,14 +297,33 @@ final class AppState: ObservableObject {
             if !id.isEmpty {
                 args.append(contentsOf: ["--id", id])
             }
+            let trimmedDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDomain.isEmpty {
+                args.append(contentsOf: ["--domain", trimmedDomain])
+            }
             let trimmedDocroot = docroot.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedDocroot.isEmpty {
                 args.append(contentsOf: ["--docroot", trimmedDocroot])
+            }
+            let trimmedIni = phpCustomIni.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedIni.isEmpty {
+                args.append(contentsOf: ["--php-custom-ini", trimmedIni])
+            }
+            if let workersData = try? JSONEncoder().encode(workers),
+               let workersJSON = String(data: workersData, encoding: .utf8) {
+                args.append(contentsOf: ["--workers-json", workersJSON])
             }
             let saved = try await CoreBridge.shared.run(args, as: ProjectConfig.self)
             await self.refreshStatus()
             self.selection = .project(saved.id)
             self.showToast("'\(saved.name)' kaydedildi")
+        }
+    }
+
+    func syncHosts() async {
+        await performAction("/etc/hosts ve .test rotaları güncelleniyor…") {
+            let res = try await CoreBridge.shared.run(["sync-hosts"], as: SyncHostsResponse.self)
+            self.showToast("\(res.domains.count) .test alan adı /etc/hosts ile senkronize edildi")
         }
     }
 
@@ -351,12 +375,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    func dumpDatabase(project: ProjectStatus) {
+    func dumpDatabase(project: ProjectStatus, compressed: Bool = false) {
         let panel = NSSavePanel()
-        panel.title = "Veritabanı Yedeğini Kaydet (.sql)"
+        panel.title = compressed ? "Sıkıştırılmış Veritabanı Yedeğini Kaydet (.sql.gz)" : "Veritabanı Yedeğini Kaydet (.sql)"
         let dbName = project.config.mysql.enabled ? project.config.mysql.database : project.config.postgres.database
         let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
-        panel.nameFieldStringValue = "\(project.id)-\(dbName)-\(stamp).sql"
+        let ext = compressed ? "sql.gz" : "sql"
+        panel.nameFieldStringValue = "\(project.id)-\(dbName)-\(stamp).\(ext)"
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url {
             Task {
@@ -373,7 +398,7 @@ final class AppState: ObservableObject {
 
     func importDatabase(project: ProjectStatus) {
         let panel = NSOpenPanel()
-        panel.title = "İçe Aktarılacak .sql Dosyasını Seç"
+        panel.title = "İçe Aktarılacak .sql veya .sql.gz Dosyasını Seç"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false

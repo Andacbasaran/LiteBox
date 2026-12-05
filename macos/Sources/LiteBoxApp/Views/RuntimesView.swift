@@ -44,6 +44,26 @@ struct RuntimesView: View {
                     ForEach(report.php_versions) { php in
                         row(info: php, style: .of("php"))
                     }
+                    if let exts = report.php_extensions, !exts.isEmpty {
+                        let highlight = ["pdo_mysql", "pdo_pgsql", "redis", "imagick", "xdebug", "intl", "gd", "mbstring", "curl", "opcache", "zip"]
+                        let shown = highlight.filter { h in exts.contains { $0.caseInsensitiveCompare(h) == .orderedSame } }
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Yüklü PHP Uzantıları (\(exts.count))")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 6) {
+                                ForEach(shown, id: \.self) { ext in
+                                    Text(ext)
+                                        .font(.caption2.monospaced())
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.indigo.opacity(0.10), in: Capsule())
+                                        .foregroundStyle(.indigo)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 } header: {
                     Text("PHP")
                 } footer: {

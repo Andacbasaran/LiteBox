@@ -713,6 +713,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             id: id.clone(),
             name: group_name.clone(),
             path: final_path.to_string_lossy().to_string(),
+            domain: None,
             auto_sleep_minutes: 0,
             php,
             mysql,
@@ -720,6 +721,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             redis,
             mailpit,
             phpmyadmin,
+            workers: Vec::new(),
         };
 
         candidates.push(DockerMigrationCandidate {
@@ -1405,6 +1407,7 @@ mod tests {
             id: "shop".to_string(),
             name: "Shop".to_string(),
             path: dir.to_string_lossy().to_string(),
+            domain: None,
             auto_sleep_minutes: 0,
             php: PhpConfig::default(),
             mysql: MysqlConfig {
@@ -1420,6 +1423,7 @@ mod tests {
             },
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            workers: Vec::new(),
         };
 
         let changed = rewrite_project_env_for_litebox(&dir, &cfg, &[]).unwrap();

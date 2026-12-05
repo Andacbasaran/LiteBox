@@ -141,12 +141,17 @@ struct ProjectDetailView: View {
 
             HStack(spacing: 8) {
                 if project.config.php.enabled && isRunning {
+                    let customDomain = project.config.domain?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let openUrlStr = customDomain.isEmpty
+                        ? "http://127.0.0.1:\(project.config.php.port)"
+                        : "http://\(customDomain)"
+                    let openLabel = customDomain.isEmpty ? "Aç :\(project.config.php.port)" : customDomain
                     Button {
-                        if let url = URL(string: "http://127.0.0.1:\(project.config.php.port)") {
+                        if let url = URL(string: openUrlStr) {
                             NSWorkspace.shared.open(url)
                         }
                     } label: {
-                        Label("Aç :\(project.config.php.port)", systemImage: "arrow.up.forward.app")
+                        Label(openLabel, systemImage: "arrow.up.forward.app")
                     }
                     .controlSize(.regular)
                 }
@@ -269,8 +274,70 @@ struct ProjectDetailView: View {
 
     // MARK: - Tab 1: Services & Live Chart
 
+    @ViewBuilder
+    private var frameworkQuickActions: some View {
+        let fw = project.framework ?? ""
+        let pathEsc = project.config.path.replacingOccurrences(of: "'", with: "'\\''")
+        if fw == "Laravel" || fw == "CodeIgniter" || fw == "WordPress" || fw == "Symfony" {
+            HStack(spacing: 8) {
+                Label("\(fw) Hızlı Aksiyonlar", systemImage: "bolt.horizontal.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if fw == "Laravel" {
+                    Button("Migrate") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php artisan migrate")
+                    }
+                    .controlSize(.small)
+                    Button("Cache Clear") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php artisan optimize:clear")
+                    }
+                    .controlSize(.small)
+                    Button("Tinker") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php artisan tinker")
+                    }
+                    .controlSize(.small)
+                } else if fw == "CodeIgniter" {
+                    Button("Spark Migrate") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php spark migrate")
+                    }
+                    .controlSize(.small)
+                    Button("Cache Clear") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php spark cache:clear")
+                    }
+                    .controlSize(.small)
+                } else if fw == "WordPress" {
+                    Button("WP Admin") {
+                        let base = (project.config.domain?.isEmpty == false)
+                            ? "http://\(project.config.domain!)"
+                            : "http://127.0.0.1:\(project.config.php.port)"
+                        if let url = URL(string: "\(base)/wp-admin") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(!isRunning)
+                } else if fw == "Symfony" {
+                    Button("Cache Clear") {
+                        appState.openTerminal(command: "cd '\(pathEsc)' && php bin/console cache:clear")
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+            )
+        }
+    }
+
     private var servicesTab: some View {
         VStack(alignment: .leading, spacing: 16) {
+            frameworkQuickActions
+
             VStack(spacing: 0) {
                 ForEach(Array(enabledServices.enumerated()), id: \.element.id) { idx, svc in
                     ServiceRow(project: project, svc: svc)
@@ -444,17 +511,24 @@ struct ProjectDetailView: View {
                     }
                     HStack(spacing: 10) {
                         Button {
-                            appState.dumpDatabase(project: project)
+                            appState.dumpDatabase(project: project, compressed: false)
                         } label: {
-                            Label("SQL Yedeği Al (.sql)", systemImage: "square.and.arrow.up")
+                            Label("SQL Yedeği (.sql)", systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(appState.isBusy || !isRunning)
 
                         Button {
+                            appState.dumpDatabase(project: project, compressed: true)
+                        } label: {
+                            Label("Sıkıştırılmış (.sql.gz)", systemImage: "archivebox")
+                        }
+                        .disabled(appState.isBusy || !isRunning)
+
+                        Button {
                             appState.importDatabase(project: project)
                         } label: {
-                            Label("SQL İçe Aktar (.sql)", systemImage: "square.and.arrow.down")
+                            Label("İçe Aktar (.sql / .gz)", systemImage: "square.and.arrow.down")
                         }
                         .disabled(appState.isBusy || !isRunning)
 
@@ -551,6 +625,11 @@ struct ProjectDetailView: View {
                 Button("Düzenle…", systemImage: "slider.horizontal.3") {
                     appState.editingProject = project.config
                 }
+                if let dom = project.config.domain, !dom.isEmpty {
+                    Button("/etc/hosts Senkronize Et (\(dom))", systemImage: "network") {
+                        Task { await appState.syncHosts() }
+                    }
+                }
                 if project.config.mailpit.enabled {
                     Button("Mailpit'i Aç", systemImage: "envelope") {
                         if let url = URL(string: "http://127.0.0.1:\(project.config.mailpit.ui_port)") {
@@ -607,9 +686,11 @@ struct ServiceRow: View {
                 HStack(spacing: 6) {
                     Text(style.title)
                         .font(.body.weight(.medium))
-                    Text(":\(svc.port)")
-                        .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    if svc.port > 0 {
+                        Text(":\(svc.port)")
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
                     if !svc.memory_limit.isEmpty {
                         Text("· \(svc.memory_limit)")
                             .font(.caption2)

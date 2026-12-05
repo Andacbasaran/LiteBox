@@ -2,6 +2,23 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.4] - 2026-12-05
+
+### Added
+- **Multi-Project `.test` Domains & Host-Aware Reverse Proxy:** Assign custom local domains (e.g. `shop.test`, `api.test`) per project, sync `/etc/hosts` in one click (`litebox sync-hosts`), and route multiple projects over Port 80 simultaneously via `~/.litebox/routes.json`.
+- **Per-Project Background Workers:** Run and monitor custom background commands (Vite `npm run dev`, Laravel `queue:work`, schedulers, etc.) right inside LiteBox with live RAM telemetry and per-worker logs.
+- **PHP Xdebug Toggle, Custom `php.ini` Overrides & Loaded Extensions View:** Enable/disable `xdebug.mode=debug` per project, supply custom `-d` INI directives, and inspect loaded PHP extensions in Runtimes.
+- **Framework Quick Actions:** 1-click actions in Project Detail for Laravel (`Migrate`, `Cache Clear`, `Tinker`), CodeIgniter (`Spark Migrate`, `Cache Clear`), WordPress (`WP Admin`), and Symfony (`Cache Clear`).
+- **Streaming `.sql` & Compressed `.sql.gz` Backup/Restore:** Streams `mysqldump`/`pg_dump` directly to disk (or through `gzip`) with zero RAM buffering, and supports importing `.sql.gz` archives.
+- **Network Security Toggle (`127.0.0.1` Default + Optional LAN Access):** Binds PHP, MySQL, and Redis to `127.0.0.1` by default (with Redis `protected-mode yes`) for safe use on shared Wi-Fi, with an optional Settings toggle (`litebox settings --allow-lan true`) for LAN access.
+- **Auto-Updater SHA256 Verification:** Verifies downloaded GitHub Release `.zip` packages against `SHA256SUMS.txt` using CryptoKit before swapping `LiteBox.app`.
+
+### Improved
+- **Accurate Multi-Worker RAM Telemetry:** `ProcessSnapshot` now aggregates RSS and CPU across parent PIDs and all forked child processes (such as `PHP_CLI_SERVER_WORKERS=4` workers).
+- **Log Rotation & Memory-Safe Tail:** Automatically rotates logs exceeding 10 MB and reads only the trailing 64 KB when tailing logs.
+- **True Idle Auto-Sleep:** Measures inactivity from the latest log modification time rather than process start time.
+- **CI/CD & Test Coverage:** Added unit tests for compose parsing, HTTP Host routing, log tailing, and child-process RAM aggregation; enabled `cargo test` & `cargo clippy` in CI and tag-triggered releases.
+
 ## [0.6.3] - 2026-12-05
 
 ### Added
