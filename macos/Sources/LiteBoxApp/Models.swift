@@ -93,6 +93,7 @@ struct ServiceStatus: Codable, Sendable, Identifiable, Hashable {
     var memory_limit: String
     var endpoint: String
     var port_conflict: Bool
+    var port_conflict_owner: String?
     var metrics: ProcessMetrics
 }
 
@@ -148,6 +149,18 @@ struct RuntimeReport: Codable, Sendable {
 struct SyncHostsResponse: Codable, Sendable {
     var ok: Bool
     var domains: [String]
+}
+
+struct DockerCompatStatus: Codable, Sendable {
+    var installed: Bool
+    var bin_dir: String
+    var in_path: Bool
+}
+
+struct Port80HelperStatus: Codable, Sendable {
+    var ok: Bool
+    var installed: Bool
+    var outdated: Bool?
 }
 
 struct LogsResponse: Codable, Sendable {

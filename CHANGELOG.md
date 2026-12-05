@@ -2,6 +2,19 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.5] - 2026-12-05
+
+### Added
+- **Native Docker & Docker Compose CLI Compatibility Mode (`docker-compat`):** One-click Settings toggle (`litebox docker-compat install`) makes `docker compose up/down/start/stop/restart/ps/logs/exec/run` and `docker ps/start/stop/restart/logs/exec/inspect/images/volume/network/version/info` run directly on LiteBox's Zero-VM native engine — built for AI coding agents (Cursor, Claude Code, Antigravity) and vibecoding workflows with zero Docker Desktop or OrbStack dependency.
+- **System Diagnostics (`litebox doctor`) & Port Owner Detection:** Displays the exact process holding a conflicting port (e.g. `mysqld (PID 1234)`) right inside the macOS UI, plus a CLI health check for Homebrew, runtimes, Port 80 bridge, and Docker CLI compatibility.
+- **Stop All Services on Quit Option:** Optional toggle in Settings (`⌘,`) to stop running services when quitting `LiteBox.app`.
+
+### Fixed & Optimized
+- **Eliminated Pipe Deadlock & Swift 6 Warnings in `CoreBridge`:** Reads `stdout` and `stderr` concurrently via a Sendable-safe locked buffer so large command outputs can never deadlock the macOS app.
+- **PID Process-Name Verification:** Verifies that a recorded PID still belongs to its expected service binary (`php`, `mysqld`, `postgres`, `redis-server`, `mailpit`) before signaling, preventing stale-PID issues after reboots or crashes.
+- **Port 80 Bridge Upgrade Detection:** Automatically detects outdated Port 80 LaunchDaemon configs missing `.test` routing support and offers a 1-click upgrade in Settings.
+- **SSD Longevity & Battery Optimization:** Disabled MySQL binary logs (`skip-log-bin`), set `innodb_flush_log_at_trx_commit=2`, tuned Redis snapshots (`save 300 10`), cached `routes.json` by `mtime`, moved disk-size cache to `/tmp` (5-min TTL), and switched background UI polling to battery-friendly 20–45s intervals.
+
 ## [0.6.4] - 2026-12-05
 
 ### Added

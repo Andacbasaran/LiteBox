@@ -17,6 +17,49 @@ enum CoreBridgeError: LocalizedError {
     }
 }
 
+private final class LockedStreamState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var allErr = Data()
+    private var lineBuf = Data()
+
+    func append(_ chunk: Data, onLine: (String) -> Void) {
+        lock.lock()
+        allErr.append(chunk)
+        lineBuf.append(chunk)
+        var lines: [String] = []
+        while let nl = lineBuf.firstIndex(of: 0x0A) {
+            let lineData = lineBuf.prefix(upTo: nl)
+            lineBuf.removeSubrange(...nl)
+            if let line = String(data: lineData, encoding: .utf8), !line.isEmpty {
+                lines.append(line)
+            }
+        }
+        lock.unlock()
+        for l in lines {
+            onLine(l)
+        }
+    }
+
+    func finish(remaining: Data, onLine: (String) -> Void) -> Data {
+        lock.lock()
+        if !remaining.isEmpty {
+            allErr.append(remaining)
+            lineBuf.append(remaining)
+        }
+        var trailing: [String] = []
+        if !lineBuf.isEmpty, let text = String(data: lineBuf, encoding: .utf8) {
+            trailing = text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+            lineBuf.removeAll()
+        }
+        let snapshot = allErr
+        lock.unlock()
+        for l in trailing {
+            onLine(l)
+        }
+        return snapshot
+    }
+}
+
 final class CoreBridge: Sendable {
     static let shared = CoreBridge()
 
@@ -68,9 +111,18 @@ final class CoreBridge: Sendable {
             process.standardError = errPipe
 
             try process.run()
+            // Read stdout and stderr concurrently to prevent pipe-buffer deadlocks on large outputs
+            let errCollector = LockedStreamState()
+            errPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                guard !chunk.isEmpty else { return }
+                errCollector.append(chunk) { _ in }
+            }
             let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
+            errPipe.fileHandleForReading.readabilityHandler = nil
+            let remainingErr = errPipe.fileHandleForReading.readDataToEndOfFile()
+            let errData = errCollector.finish(remaining: remainingErr) { _ in }
 
             if process.terminationStatus != 0 {
                 if let envErr = try? JSONDecoder().decode(ErrorEnvelope.self, from: outData),
@@ -128,24 +180,12 @@ final class CoreBridge: Sendable {
             process.standardOutput = outPipe
             process.standardError = errPipe
 
-            let errLock = NSLock()
-            var errBuffer = Data()
-            var allErrData = Data()
+            let state = LockedStreamState()
 
             errPipe.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
                 guard !chunk.isEmpty else { return }
-                errLock.lock()
-                allErrData.append(chunk)
-                errBuffer.append(chunk)
-                while let nl = errBuffer.firstIndex(of: 0x0A) {
-                    let lineData = errBuffer.prefix(upTo: nl)
-                    errBuffer.removeSubrange(...nl)
-                    if let line = String(data: lineData, encoding: .utf8), !line.isEmpty {
-                        onStderrLine(line)
-                    }
-                }
-                errLock.unlock()
+                state.append(chunk, onLine: onStderrLine)
             }
 
             try process.run()
@@ -153,19 +193,8 @@ final class CoreBridge: Sendable {
             process.waitUntilExit()
             errPipe.fileHandleForReading.readabilityHandler = nil
 
-            errLock.lock()
             let remaining = errPipe.fileHandleForReading.readDataToEndOfFile()
-            if !remaining.isEmpty {
-                allErrData.append(remaining)
-                errBuffer.append(remaining)
-            }
-            if !errBuffer.isEmpty, let line = String(data: errBuffer, encoding: .utf8) {
-                for l in line.split(separator: "\n") where !l.isEmpty {
-                    onStderrLine(String(l))
-                }
-            }
-            let finalErrData = allErrData
-            errLock.unlock()
+            let finalErrData = state.finish(remaining: remaining, onLine: onStderrLine)
 
             if process.terminationStatus != 0 {
                 if let envErr = try? JSONDecoder().decode(ErrorEnvelope.self, from: outData),

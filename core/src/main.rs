@@ -1,6 +1,7 @@
 mod compose;
 mod config;
 mod detect;
+mod docker_compat;
 mod docker_import;
 mod metrics;
 mod services;
@@ -225,6 +226,27 @@ enum Commands {
     /// Sync configured .test project domains to /etc/hosts and reverse-proxy routes
     SyncHosts,
 
+    /// Manage native Docker & Docker Compose CLI compatibility shim (~/.litebox/bin/docker)
+    DockerCompat {
+        /// Action: status, install, or uninstall
+        action: String,
+    },
+
+    /// Run system health diagnostics (Homebrew, runtimes, Port 80 bridge, Docker CLI shim)
+    Doctor,
+
+    /// Run a Docker CLI command directly via LiteBox Native Engine
+    Docker {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
+    /// Run a Docker Compose command directly via LiteBox Native Engine
+    Compose {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Internal lightweight Host-aware TCP/HTTP reverse proxy for privileged ports (< 1024)
     #[command(hide = true)]
     Proxy {
@@ -238,6 +260,24 @@ enum Commands {
 }
 
 fn main() {
+    let raw_args: Vec<String> = std::env::args().collect();
+    if let Some(exe_name) = raw_args
+        .first()
+        .and_then(|s| std::path::Path::new(s).file_name())
+        .and_then(|s| s.to_str())
+    {
+        if exe_name == "docker" || exe_name == "docker-compose" {
+            let as_compose = exe_name == "docker-compose";
+            match docker_compat::handle_docker_cli(as_compose, &raw_args[1..]) {
+                Ok(code) => std::process::exit(code),
+                Err(err) => {
+                    eprintln!("Error: {}", err);
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+
     let cli = Cli::parse();
     let json_mode = cli.json;
 
@@ -649,10 +689,15 @@ fn run(cli: Cli) -> Result<()> {
             match action.as_str() {
                 "status" => {
                     let installed = services::is_port80_helper_installed();
+                    let outdated = installed && services::is_port80_helper_outdated();
                     if cli.json {
-                        println!("{}", json!({ "ok": true, "installed": installed }));
+                        println!("{}", json!({ "ok": true, "installed": installed, "outdated": outdated }));
                     } else {
-                        println!("Port 80 helper: {}", if installed { "installed" } else { "not installed" });
+                        println!(
+                            "Port 80 helper: {}{}",
+                            if installed { "installed" } else { "not installed" },
+                            if outdated { " (outdated — run install to upgrade)" } else { "" }
+                        );
                     }
                 }
                 "install" => {
@@ -696,6 +741,72 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", json!({ "ok": true, "domains": domains }));
             } else {
                 println!("Synced {} domain(s) to /etc/hosts.", domains.len());
+            }
+        }
+        Commands::DockerCompat { action } => {
+            let st = match action.as_str() {
+                "status" => docker_compat::docker_compat_status()?,
+                "install" => docker_compat::install_docker_compat()?,
+                "uninstall" => docker_compat::uninstall_docker_compat()?,
+                other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string(&st)?);
+            } else {
+                println!(
+                    "Docker CLI Compatibility: {} ({})",
+                    if st.installed { "installed" } else { "not installed" },
+                    st.bin_dir
+                );
+            }
+        }
+        Commands::Doctor => {
+            let runtimes = detect::detect_all();
+            let port80_installed = services::is_port80_helper_installed();
+            let port80_outdated = port80_installed && services::is_port80_helper_outdated();
+            let docker_compat = docker_compat::docker_compat_status()?;
+            let host_vm = metrics::detect_host_vm_usage();
+            if cli.json {
+                println!(
+                    "{}",
+                    json!({
+                        "ok": true,
+                        "brew_installed": runtimes.brew_installed,
+                        "php_count": runtimes.php_versions.iter().filter(|v| v.installed).count(),
+                        "mysql_installed": runtimes.mysql.installed,
+                        "postgres_installed": runtimes.postgres.installed,
+                        "redis_installed": runtimes.redis.installed,
+                        "port80_installed": port80_installed,
+                        "port80_outdated": port80_outdated,
+                        "docker_compat_installed": docker_compat.installed,
+                        "docker_compat_in_path": docker_compat.in_path,
+                        "host_vm_running": host_vm.running,
+                        "host_vm_ram_mb": host_vm.rss_mb,
+                    })
+                );
+            } else {
+                println!("LiteBox Doctor");
+                println!("  Homebrew           : {}", if runtimes.brew_installed { "OK" } else { "MISSING" });
+                println!("  PHP                : {} version(s)", runtimes.php_versions.iter().filter(|v| v.installed).count());
+                println!("  MySQL / PostgreSQL : {} / {}", if runtimes.mysql.installed { "OK" } else { "missing" }, if runtimes.postgres.installed { "OK" } else { "missing" });
+                println!("  Redis / Mailpit    : {} / {}", if runtimes.redis.installed { "OK" } else { "missing" }, if runtimes.mailpit.installed { "OK" } else { "missing" });
+                println!("  Port 80 Bridge     : {}{}", if port80_installed { "installed" } else { "not installed" }, if port80_outdated { " (OUTDATED)" } else { "" });
+                println!("  Docker CLI Compat  : {}", if docker_compat.installed { "enabled" } else { "disabled" });
+                if host_vm.running {
+                    println!("  External VM Active : {} ({:.0} MB RAM)", host_vm.runtime_name, host_vm.rss_mb);
+                }
+            }
+        }
+        Commands::Docker { args } => {
+            let code = docker_compat::handle_docker_cli(false, &args)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+        }
+        Commands::Compose { args } => {
+            let code = docker_compat::handle_docker_cli(true, &args)?;
+            if code != 0 {
+                std::process::exit(code);
             }
         }
         Commands::Proxy { listen, target, routes } => {

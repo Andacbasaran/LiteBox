@@ -21,8 +21,12 @@ struct GeneralSettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
     @State private var port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
+    @State private var port80Outdated = false
     @State private var port80Busy = false
     @State private var port80Error: String?
+    @State private var dockerCompatEnabled = false
+    @State private var dockerCompatBusy = false
+    @State private var dockerCompatError: String?
     @State private var allowLanAccess = false
     @State private var lanBusy = false
 
@@ -56,6 +60,38 @@ struct GeneralSettingsView: View {
             }
 
             Section {
+                Toggle("Docker & Compose CLI Uyumluluk Modu (AI / Vibecoding)", isOn: Binding(
+                    get: { dockerCompatEnabled },
+                    set: { enable in
+                        dockerCompatBusy = true
+                        dockerCompatError = nil
+                        Task {
+                            do {
+                                let st = try await CoreBridge.shared.run(
+                                    ["docker-compat", enable ? "install" : "uninstall"],
+                                    as: DockerCompatStatus.self
+                                )
+                                dockerCompatEnabled = st.installed
+                            } catch {
+                                dockerCompatError = error.localizedDescription
+                            }
+                            dockerCompatBusy = false
+                        }
+                    }
+                ))
+                .disabled(dockerCompatBusy)
+                if let dockerCompatError {
+                    Text(dockerCompatError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+            } header: {
+                Text("Docker Komut Uyumluluğu")
+            } footer: {
+                Text("Etkinleştirildiğinde terminalde ve AI kodlama ajanlarında (Cursor, Claude Code, Antigravity) çalışan docker compose up/down/ps/logs/exec ve docker ps/exec/logs komutları sıfır VM ile doğrudan LiteBox üzerinden çalışır.")
+            }
+
+            Section {
                 Toggle("Port 80 şifresiz mod (tek seferlik kurulum)", isOn: Binding(
                     get: { port80HelperEnabled },
                     set: { enable in
@@ -65,6 +101,7 @@ struct GeneralSettingsView: View {
                             do {
                                 _ = try await CoreBridge.shared.runRaw(["port80-helper", enable ? "install" : "uninstall"])
                                 port80HelperEnabled = FileManager.default.fileExists(atPath: "/Library/LaunchDaemons/com.abasaran.litebox.port80.plist")
+                                port80Outdated = false
                             } catch {
                                 port80Error = error.localizedDescription
                             }
@@ -73,6 +110,28 @@ struct GeneralSettingsView: View {
                     }
                 ))
                 .disabled(port80Busy)
+                if port80Outdated {
+                    HStack {
+                        Label("Köprü eski sürümde (.test yönlendirmesi için güncelleyin)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("Güncelle") {
+                            port80Busy = true
+                            Task {
+                                do {
+                                    _ = try await CoreBridge.shared.runRaw(["port80-helper", "install"])
+                                    port80Outdated = false
+                                } catch {
+                                    port80Error = error.localizedDescription
+                                }
+                                port80Busy = false
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(port80Busy)
+                    }
+                }
                 if let port80Error {
                     Text(port80Error)
                         .font(.caption)
@@ -175,6 +234,13 @@ struct GeneralSettingsView: View {
         .task {
             if let s = try? await CoreBridge.shared.run(["settings"], as: GlobalSettings.self) {
                 allowLanAccess = s.allow_lan_access
+            }
+            if let dc = try? await CoreBridge.shared.run(["docker-compat", "status"], as: DockerCompatStatus.self) {
+                dockerCompatEnabled = dc.installed
+            }
+            if let p80 = try? await CoreBridge.shared.run(["port80-helper", "status"], as: Port80HelperStatus.self) {
+                port80HelperEnabled = p80.installed
+                port80Outdated = p80.outdated ?? false
             }
         }
     }

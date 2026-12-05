@@ -8,8 +8,8 @@ use crate::detect::{
     find_mysqldump, find_postgres_bin_dir, homebrew_prefix, resolve_php_binary,
 };
 use crate::metrics::{
-    dir_size_mb_cached, is_pid_alive, is_port_busy, read_pid_file, HostVmUsage, ProcessMetrics,
-    ProcessSnapshot,
+    dir_size_mb_cached, is_pid_alive, is_port_busy, pid_matches_service_live, port_owner,
+    read_pid_file, HostVmUsage, ProcessMetrics, ProcessSnapshot,
 };
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ pub struct ServiceStatus {
     pub memory_limit: String,
     pub endpoint: String,
     pub port_conflict: bool,
+    #[serde(default)]
+    pub port_conflict_owner: Option<String>,
     pub metrics: ProcessMetrics,
 }
 
@@ -238,6 +240,13 @@ pub fn is_port80_helper_installed() -> bool {
     Path::new(PORT80_PLIST).exists()
 }
 
+pub fn is_port80_helper_outdated() -> bool {
+    let Ok(plist) = fs::read_to_string(PORT80_PLIST) else {
+        return false;
+    };
+    !plist.contains("--routes")
+}
+
 pub fn sync_proxy_routes() -> Result<()> {
     let reg = load_registry().unwrap_or_default();
     let mut routes: HashMap<String, String> = HashMap::new();
@@ -428,7 +437,7 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "php");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "php") {
             return Ok(pid);
         }
     }
@@ -709,7 +718,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "mysql");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "mysql") {
             return Ok(pid);
         }
     }
@@ -834,7 +843,7 @@ pub fn start_postgres(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "postgres");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "postgres") {
             return Ok(pid);
         }
     }
@@ -935,7 +944,7 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "redis");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "redis") {
             return Ok(pid);
         }
     }
@@ -991,7 +1000,7 @@ pub fn start_mailpit(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "mailpit");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "mailpit") {
             return Ok(pid);
         }
     }
@@ -1084,7 +1093,7 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "phpmyadmin");
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, "phpmyadmin") {
             return Ok(pid);
         }
     }
@@ -1137,7 +1146,7 @@ pub fn start_worker(project: &ProjectConfig, worker: &WorkerConfig) -> Result<u3
     let slug = worker_slug(&worker.name);
     let pfile = pid_file(&dirs.pids_dir, &slug);
     if let Some(pid) = read_pid_file(&pfile) {
-        if is_pid_alive(pid) {
+        if pid_matches_service_live(pid, &slug) {
             return Ok(pid);
         }
     }
@@ -1177,7 +1186,8 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
         return Ok(false);
     };
 
-    if is_pid_alive(pid) {
+    // Verify PID still belongs to the expected service so we NEVER kill an unrelated macOS app
+    if pid_matches_service_live(pid, service) {
         // Send SIGTERM to both the process group (for PHP_CLI_SERVER_WORKERS children) and the PID
         let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGTERM) };
         let res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
@@ -1195,7 +1205,8 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        if is_pid_alive(pid) {
+        // Verify PID still belongs to the expected service so we NEVER kill an unrelated macOS app
+    if pid_matches_service_live(pid, service) {
             let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
             let kill_res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             if kill_res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
@@ -1378,23 +1389,44 @@ pub fn project_status_with_snapshot(
     let dirs = project_dirs_readonly(&project.id)?;
 
     let php_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "php"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "php"))
         .unwrap_or_default();
     let mysql_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mysql"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "mysql"))
         .unwrap_or_default();
     let pg_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "postgres"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "postgres"))
         .unwrap_or_default();
     let redis_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "redis"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "redis"))
         .unwrap_or_default();
     let mailpit_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mailpit"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "mailpit"))
         .unwrap_or_default();
     let pma_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "phpmyadmin"))
-        .map(|pid| snap.metrics_for(pid))
+        .map(|pid| snap.metrics_for_service(pid, "phpmyadmin"))
         .unwrap_or_default();
+
+    let conflict_info = |enabled: bool, running: bool, check_port: u16| -> (bool, Option<String>) {
+        if enabled && !running && is_port_busy(check_port) {
+            (true, port_owner(check_port))
+        } else {
+            (false, None)
+        }
+    };
+
+    let php_check_port = if project.php.port == 80 && is_port80_helper_installed() {
+        18080
+    } else {
+        project.php.port
+    };
+    let (php_conflict, php_owner) = conflict_info(project.php.enabled, php_metrics.running, php_check_port);
+    let (mysql_conflict, mysql_owner) = conflict_info(project.mysql.enabled, mysql_metrics.running, project.mysql.port);
+    let (pg_conflict, pg_owner) = conflict_info(project.postgres.enabled, pg_metrics.running, project.postgres.port);
+    let (redis_conflict, redis_owner) = conflict_info(project.redis.enabled, redis_metrics.running, project.redis.port);
+    let (mp_ui_conflict, mp_ui_owner) = conflict_info(project.mailpit.enabled, mailpit_metrics.running, project.mailpit.ui_port);
+    let (mp_smtp_conflict, mp_smtp_owner) = conflict_info(project.mailpit.enabled, mailpit_metrics.running, project.mailpit.smtp_port);
+    let (pma_conflict, pma_owner) = conflict_info(project.phpmyadmin.enabled, pma_metrics.running, project.phpmyadmin.port);
 
     let mut services = vec![
         ServiceStatus {
@@ -1415,13 +1447,8 @@ pub fn project_status_with_snapshot(
             } else {
                 format!("http://127.0.0.1:{}", project.php.port)
             },
-            port_conflict: project.php.enabled
-                && !php_metrics.running
-                && is_port_busy(if project.php.port == 80 && is_port80_helper_installed() {
-                    18080
-                } else {
-                    project.php.port
-                }),
+            port_conflict: php_conflict,
+            port_conflict_owner: php_owner,
             metrics: php_metrics,
         },
         ServiceStatus {
@@ -1433,7 +1460,8 @@ pub fn project_status_with_snapshot(
                 "mysql://root@127.0.0.1:{}/{}",
                 project.mysql.port, project.mysql.database
             ),
-            port_conflict: project.mysql.enabled && !mysql_metrics.running && is_port_busy(project.mysql.port),
+            port_conflict: mysql_conflict,
+            port_conflict_owner: mysql_owner,
             metrics: mysql_metrics,
         },
         ServiceStatus {
@@ -1445,7 +1473,8 @@ pub fn project_status_with_snapshot(
                 "postgresql://{}@127.0.0.1:{}/{}",
                 project.postgres.user, project.postgres.port, project.postgres.database
             ),
-            port_conflict: project.postgres.enabled && !pg_metrics.running && is_port_busy(project.postgres.port),
+            port_conflict: pg_conflict,
+            port_conflict_owner: pg_owner,
             metrics: pg_metrics,
         },
         ServiceStatus {
@@ -1454,7 +1483,8 @@ pub fn project_status_with_snapshot(
             port: project.redis.port,
             memory_limit: project.redis.maxmemory.clone(),
             endpoint: format!("redis://127.0.0.1:{}", project.redis.port),
-            port_conflict: project.redis.enabled && !redis_metrics.running && is_port_busy(project.redis.port),
+            port_conflict: redis_conflict,
+            port_conflict_owner: redis_owner,
             metrics: redis_metrics,
         },
         ServiceStatus {
@@ -1463,9 +1493,8 @@ pub fn project_status_with_snapshot(
             port: project.mailpit.ui_port,
             memory_limit: "SMTP ".to_string() + &project.mailpit.smtp_port.to_string(),
             endpoint: format!("http://127.0.0.1:{}", project.mailpit.ui_port),
-            port_conflict: project.mailpit.enabled
-                && !mailpit_metrics.running
-                && (is_port_busy(project.mailpit.ui_port) || is_port_busy(project.mailpit.smtp_port)),
+            port_conflict: mp_ui_conflict || mp_smtp_conflict,
+            port_conflict_owner: mp_ui_owner.or(mp_smtp_owner),
             metrics: mailpit_metrics,
         },
         ServiceStatus {
@@ -1474,9 +1503,8 @@ pub fn project_status_with_snapshot(
             port: project.phpmyadmin.port,
             memory_limit: "Web UI".to_string(),
             endpoint: format!("http://127.0.0.1:{}", project.phpmyadmin.port),
-            port_conflict: project.phpmyadmin.enabled
-                && !pma_metrics.running
-                && is_port_busy(project.phpmyadmin.port),
+            port_conflict: pma_conflict,
+            port_conflict_owner: pma_owner,
             metrics: pma_metrics,
         },
     ];
@@ -1484,7 +1512,7 @@ pub fn project_status_with_snapshot(
     for w in &project.workers {
         let slug = worker_slug(&w.name);
         let w_metrics = read_pid_file(&pid_file(&dirs.pids_dir, &slug))
-            .map(|pid| snap.metrics_for(pid))
+            .map(|pid| snap.metrics_for_service(pid, &slug))
             .unwrap_or_default();
         services.push(ServiceStatus {
             name: format!("worker:{}", w.name),
@@ -1493,6 +1521,7 @@ pub fn project_status_with_snapshot(
             memory_limit: "Worker".to_string(),
             endpoint: w.command.clone(),
             port_conflict: false,
+            port_conflict_owner: None,
             metrics: w_metrics,
         });
     }

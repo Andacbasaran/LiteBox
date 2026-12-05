@@ -29,6 +29,7 @@ pub struct HostVmUsage {
 #[derive(Debug, Clone, Default)]
 pub struct ProcessSnapshot {
     pub by_pid: HashMap<u32, ProcessMetrics>,
+    pub comm_by_pid: HashMap<u32, String>,
     pub children_by_ppid: HashMap<u32, Vec<u32>>,
     pub host_vm: HostVmUsage,
 }
@@ -47,6 +48,7 @@ impl ProcessSnapshot {
 
         let text = String::from_utf8_lossy(&out.stdout);
         let mut by_pid = HashMap::new();
+        let mut comm_by_pid = HashMap::new();
         let mut children_by_ppid: HashMap<u32, Vec<u32>> = HashMap::new();
         let mut total_vm_kb: f64 = 0.0;
         let mut vm_count: usize = 0;
@@ -77,6 +79,8 @@ impl ProcessSnapshot {
             if ppid > 0 && ppid != pid {
                 children_by_ppid.entry(ppid).or_default().push(pid);
             }
+
+            comm_by_pid.insert(pid, comm.clone());
 
             by_pid.insert(
                 pid,
@@ -142,9 +146,26 @@ impl ProcessSnapshot {
 
         Self {
             by_pid,
+            comm_by_pid,
             children_by_ppid,
             host_vm,
         }
+    }
+
+    /// Checks whether a PID matches the expected service binary name to prevent
+    /// killing an unrelated macOS app if the OS recycled a stale PID after reboot/crash.
+    pub fn pid_matches_service(&self, pid: u32, service: &str) -> bool {
+        let Some(comm) = self.comm_by_pid.get(&pid) else {
+            return false;
+        };
+        comm_matches_service(comm, service)
+    }
+
+    pub fn metrics_for_service(&self, pid: u32, service: &str) -> ProcessMetrics {
+        if !self.by_pid.is_empty() && !self.pid_matches_service(pid, service) {
+            return ProcessMetrics::default();
+        }
+        self.metrics_for(pid)
     }
 
     /// Returns metrics for `pid` aggregated with all descendant child processes
@@ -190,6 +211,58 @@ impl ProcessSnapshot {
         }
         ProcessMetrics::default()
     }
+}
+
+pub fn comm_matches_service(comm: &str, service: &str) -> bool {
+    let lower = comm.to_ascii_lowercase();
+    if service.starts_with("worker:") || service.starts_with("worker_") {
+        return !lower.is_empty();
+    }
+    match service {
+        "php" | "phpmyadmin" => lower.contains("php"),
+        "php_proxy" => lower.contains("litebox"),
+        "mysql" => lower.contains("mysqld") || lower.contains("mariadbd"),
+        "postgres" => lower.contains("postgres"),
+        "redis" => lower.contains("redis"),
+        "mailpit" => lower.contains("mailpit"),
+        _ => true,
+    }
+}
+
+pub fn pid_matches_service_live(pid: u32, service: &str) -> bool {
+    if !is_pid_alive(pid) {
+        return false;
+    }
+    let Ok(out) = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "comm="])
+        .output()
+    else {
+        return true;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let comm = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if comm.is_empty() {
+        return false;
+    }
+    comm_matches_service(&comm, service)
+}
+
+/// Identifies which process currently listens on `port` (e.g. "mysqld (PID 1234)").
+pub fn port_owner(port: u16) -> Option<String> {
+    let out = Command::new("/usr/sbin/lsof")
+        .args(["-nP", &format!("-iTCP:{}", port), "-sTCP:LISTEN"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if let Some(line) = text.lines().nth(1) {
+        let mut parts = line.split_whitespace();
+        let cmd = parts.next()?;
+        let pid = parts.next()?;
+        return Some(format!("{} (PID {})", cmd, pid));
+    }
+    None
 }
 
 pub fn is_pid_alive(pid: u32) -> bool {
@@ -327,6 +400,7 @@ mod tests {
 
         let snap = ProcessSnapshot {
             by_pid,
+            comm_by_pid: HashMap::new(),
             children_by_ppid,
             host_vm: HostVmUsage::default(),
         };

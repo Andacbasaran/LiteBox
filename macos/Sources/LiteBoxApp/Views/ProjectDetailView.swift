@@ -225,12 +225,24 @@ struct ProjectDetailView: View {
     }
 
     private var portConflictCallout: some View {
-        HStack(spacing: 12) {
+        let conflictOwners = enabledServices
+            .filter { $0.port_conflict }
+            .map { s in
+                if let owner = s.port_conflict_owner, !owner.isEmpty {
+                    return ":\(s.port) → \(owner)"
+                }
+                return ":\(s.port)"
+            }
+            .joined(separator: ", ")
+
+        return HStack(spacing: 12) {
             IconTile(symbol: "exclamationmark.octagon.fill", tint: .red, size: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Port çakışması algılandı")
                     .font(.callout.weight(.semibold))
-                Text("Bir veya daha fazla servisin portu başka bir süreç tarafından kullanılıyor.")
+                Text(conflictOwners.isEmpty
+                     ? "Bir veya daha fazla servisin portu başka bir süreç tarafından kullanılıyor."
+                     : "Başka bir süreç tarafından kullanılıyor: \(conflictOwners)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -718,7 +730,10 @@ struct ServiceRow: View {
             }
 
             if svc.port_conflict {
-                StatusPill(text: "Port dolu", color: .red)
+                StatusPill(
+                    text: svc.port_conflict_owner.map { "Dolu (\($0))" } ?? "Port dolu",
+                    color: .red
+                )
             } else if running {
                 StatusPill(text: "Çalışıyor", color: .green)
             } else {
