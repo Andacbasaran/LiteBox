@@ -162,8 +162,13 @@ private struct NetworkAndDockerTab: View {
     @State private var tlsBusy = false
     @State private var tlsError: String?
 
+    @State private var dnsHelperEnabled = FileManager.default.fileExists(atPath: "/etc/resolver/test")
+    @State private var dnsBusy = false
+    @State private var dnsError: String?
+
     @State private var allowLanAccess = false
     @State private var lanBusy = false
+    @State private var copiedHint: String?
 
     var body: some View {
         Form {
@@ -290,6 +295,38 @@ private struct NetworkAndDockerTab: View {
                 }
 
                 SettingsToggleRow(
+                    title: L10n.t("Şifresiz Wildcard *.test DNS (/etc/resolver/test)", en: "Zero-Password Wildcard *.test DNS (/etc/resolver/test)"),
+                    subtitle: L10n.t("Tüm *.test ve alt domainleri (/etc/hosts düzenlemeden) otomatik 127.0.0.1'e çözer.", en: "Resolves all *.test & subdomains to 127.0.0.1 without editing /etc/hosts."),
+                    symbol: "network.badge.shield.half.filled",
+                    tint: .blue,
+                    isOn: Binding(
+                        get: { dnsHelperEnabled },
+                        set: { enable in
+                            dnsBusy = true
+                            dnsError = nil
+                            Task {
+                                do {
+                                    let st = try await CoreBridge.shared.run(
+                                        ["dns", enable ? "install" : "uninstall"],
+                                        as: DnsHelperStatus.self
+                                    )
+                                    dnsHelperEnabled = st.installed
+                                } catch {
+                                    dnsError = error.localizedDescription
+                                }
+                                dnsBusy = false
+                            }
+                        }
+                    ),
+                    isDisabled: dnsBusy
+                )
+                if let dnsError {
+                    Text(dnsError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
+                SettingsToggleRow(
                     title: L10n.t("Yerel ağ (LAN) erişimi (0.0.0.0)", en: "Local network (LAN) access (0.0.0.0)"),
                     subtitle: L10n.t("Kapalıyken servisler yalnızca 127.0.0.1 üzerinden erişilebilir.", en: "When off, services bind strictly to 127.0.0.1."),
                     symbol: "wifi",
@@ -312,6 +349,56 @@ private struct NetworkAndDockerTab: View {
                     isDisabled: lanBusy
                 )
             }
+
+            Section(L10n.t("AI Ajanları (MCP) & Otomatik PHP Shell Hook", en: "AI Agents (MCP) & Auto PHP Shell Hook")) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "cpu", tint: .purple, size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("Yerel MCP Sunucusu (`litebox mcp`)", en: "Local MCP Server (`litebox mcp`)"))
+                            .font(.body)
+                        Text(L10n.t("Cursor, Claude Code ve Antigravity için stdio MCP yapılandırması.", en: "Stdio MCP config for Cursor, Claude Code & Antigravity."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(copiedHint == "mcp" ? L10n.t("Kopyalandı", en: "Copied") : L10n.t("JSON Kopyala", en: "Copy JSON")) {
+                        let mcpJson = """
+                        {
+                          "mcpServers": {
+                            "litebox": {
+                              "command": "litebox",
+                              "args": ["mcp"]
+                            }
+                          }
+                        }
+                        """
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(mcpJson, forType: .string)
+                        copiedHint = "mcp"
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 1)
+
+                HStack(spacing: 12) {
+                    IconTile(symbol: "terminal.fill", tint: .indigo, size: 26)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.t("Otomatik CLI PHP Sürüm Geçişi", en: "Auto CLI PHP Version Switcher"))
+                            .font(.body)
+                        Text("eval \"$(litebox shell-init)\"  # ~/.zshrc")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button(copiedHint == "shell" ? L10n.t("Kopyalandı", en: "Copied") : L10n.t("Kopyala", en: "Copy")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString("eval \"$(litebox shell-init)\"", forType: .string)
+                        copiedHint = "shell"
+                    }
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 1)
+            }
         }
         .formStyle(.grouped)
         .task {
@@ -327,6 +414,9 @@ private struct NetworkAndDockerTab: View {
             }
             if let tls = try? await CoreBridge.shared.run(["tls", "status"], as: TlsHelperStatus.self) {
                 tlsHelperEnabled = tls.installed
+            }
+            if let dns = try? await CoreBridge.shared.run(["dns", "status"], as: DnsHelperStatus.self) {
+                dnsHelperEnabled = dns.installed
             }
         }
     }

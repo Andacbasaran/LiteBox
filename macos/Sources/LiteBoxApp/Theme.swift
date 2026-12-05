@@ -22,6 +22,12 @@ struct ServiceStyle {
             return ServiceStyle(title: "Mailpit", symbol: "envelope.fill", tint: .pink)
         case "phpmyadmin":
             return ServiceStyle(title: "phpMyAdmin", symbol: "tablecells.fill", tint: .orange)
+        case "minio":
+            return ServiceStyle(title: "MinIO (S3)", symbol: "externaldrive.fill.badge.icloud", tint: .mint)
+        case "meilisearch":
+            return ServiceStyle(title: "Meilisearch", symbol: "magnifyingglass.circle.fill", tint: .cyan)
+        case "cloudflared":
+            return ServiceStyle(title: "Cloudflared", symbol: "globe", tint: .orange)
         default:
             if name.hasPrefix("worker:") {
                 let label = String(name.dropFirst("worker:".count))

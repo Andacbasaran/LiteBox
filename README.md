@@ -35,11 +35,10 @@ On macOS, Docker Desktop runs a persistent Linux virtual machine that routinely 
 LiteBox is **not** a Linux VM or OCI container runtime — it is a purpose-built native macOS engine for web & database stacks. Here is an honest breakdown so you know when LiteBox replaces Docker completely and when you still need Docker/OrbStack:
 
 ### ✅ What LiteBox CAN Do (Zero VM)
-- **Web & Database Stacks:** Run **PHP (8.1–8.4)**, **MySQL (8.0 / 8.4 / 9.x / MariaDB)**, **PostgreSQL (14–17)**, **Redis**, **Mailpit**, and **phpMyAdmin** natively via Homebrew with per-project data & port isolation.
-- **Background Workers:** Run project-scoped processes like Vite (`npm run dev`), Laravel `queue:work`, Horizon, or schedulers with live RAM telemetry and per-worker logs.
-- **Local Domains & HTTPS:** Automatic `.test` routing over Port 80 and Port 443 (`https://myapp.test`) using `rustls` + `mkcert` (or auto-generated local OpenSSL CA).
-- **Docker & Compose CLI Compatibility (`docker-compat`):** Drop-in `~/.litebox/bin/docker` & `docker-compose` shims supporting `compose up/down/start/stop/restart/ps/logs/exec/run/config/rm` and `docker ps/run/start/stop/restart/logs/exec/cp/stats/top/port/inspect/rm/rmi/images/volume/network/system df|prune` — ideal for AI coding agents (Cursor, Claude Code, Antigravity) and existing project scripts.
-- **1-Click SQL Backup/Restore & Migration:** Stream `.sql` / `.sql.gz` dumps & imports (with `--engine mysql|postgres` for dual-DB projects) and migrate live Docker/OrbStack containers in 1 click.
+- **Web & Database Stacks:** Run **PHP (8.1–8.4)**, **MySQL (8.0 / 8.4 / 9.x / MariaDB)**, **PostgreSQL (14–17)**, **Redis**, **Mailpit**, **phpMyAdmin**, **MinIO (S3)**, and **Meilisearch** natively via Homebrew with per-project data & port isolation.
+- **Zero-Password Wildcard `*.test` DNS & Subdomain HTTPS:** Built-in UDP DNS responder (`/etc/resolver/test`) + `rustls` SNI/Host-aware TLS reverse proxy (`https://myapp.test`, `https://mail.myapp.test`, `https://pma.myapp.test`, `https://s3.myapp.test`, `https://search.myapp.test`, and custom worker domains).
+- **AI Coding Agents (MCP Server + Docker CLI Compat):** Run `litebox mcp` as a local stdio MCP server for Cursor, Claude Code, and Antigravity, alongside drop-in `~/.litebox/bin/docker` & `docker-compose` shims.
+- **Instant DB Snapshots, Public Share Tunnels & Auto CLI PHP Switching:** Create/restore compressed `.sql.gz` snapshots (`litebox snapshot`), share local apps over temporary Cloudflare Quick Tunnel HTTPS URLs (`litebox share start`), and auto-switch CLI PHP versions per project (`eval "$(litebox shell-init)"`).
 
 ### ❌ What LiteBox CANNOT Do (Requires Docker Desktop / OrbStack / Colima)
 - **Custom `Dockerfile` Builds & Image Publishing:** `docker build`, `docker push`, multi-stage Linux image builds, and OCI registry workflows.
@@ -139,9 +138,18 @@ LiteBox/
 │       ├── config.rs      # Central registry (~/.litebox/registry.json)
 │       ├── compose.rs     # docker-compose.yml parser
 │       ├── docker_import.rs # Live Docker / OrbStack migration & .env sync
+│       ├── docker_compat.rs # Native docker & docker-compose CLI shim
+│       ├── mcp.rs         # Local stdio MCP server (`litebox mcp`)
 │       ├── detect.rs      # Homebrew binary discovery & 1-click install
-│       ├── services.rs    # PHP (4-worker), MySQL, Postgres, Redis, Mailpit, phpMyAdmin
-│       └── metrics.rs     # Single-pass RSS/CPU/VM telemetry & cached SSD metrics
+│       ├── metrics.rs     # Single-pass RSS/CPU/VM telemetry & cached SSD metrics
+│       └── services/
+│           ├── mod.rs     # Lifecycle, status, auto-sleep, port auto-fix, logs
+│           ├── runtime.rs # PHP (8-worker), MySQL, Postgres, Redis, Mailpit, phpMyAdmin, MinIO, Meilisearch
+│           ├── proxy.rs   # Port 80/443 Host-aware HTTP & rustls TLS reverse proxy
+│           ├── dns.rs     # Zero-password wildcard *.test UDP DNS responder
+│           ├── db_io.rs   # Streaming .sql / .sql.gz dump & import
+│           ├── snapshots.rs # Instant compressed DB snapshots
+│           └── share.rs   # 1-click Cloudflare Quick Tunnel sharing
 ├── macos/                 # Native SwiftUI macOS App + Menu Bar
 ├── assets/                # UI & migration architecture visuals
 ├── scripts/build-app.sh   # Packages & strips dist/LiteBox.app

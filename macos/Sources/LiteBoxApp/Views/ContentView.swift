@@ -19,6 +19,10 @@ struct ContentView: View {
             DockerImportSheet()
                 .environmentObject(appState)
         }
+        .sheet(isPresented: $appState.showingCommandPalette) {
+            CommandPaletteView()
+                .environmentObject(appState)
+        }
         .sheet(item: $appState.editingProject) { proj in
             NewProjectSheet(existing: proj)
                 .environmentObject(appState)

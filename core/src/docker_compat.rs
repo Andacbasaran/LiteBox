@@ -340,6 +340,8 @@ fn find_or_auto_register_project(
             redis: RedisConfig::default(),
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            minio: Default::default(),
+            meilisearch: Default::default(),
             workers: Vec::new(),
         };
         let saved = add_or_update_project(cfg)?;
@@ -1128,6 +1130,8 @@ fn handle_docker_run(args: &[String]) -> Result<i32> {
         redis,
         mailpit,
         phpmyadmin,
+        minio: Default::default(),
+        meilisearch: Default::default(),
         workers: Vec::new(),
     };
     let saved = add_or_update_project(cfg)?;

@@ -109,10 +109,19 @@ struct RuntimesView: View {
                     }
                 }
 
-                Section(L10n.t("Önbellek, E‑posta ve Araçlar", en: "Cache, Mail & Tools")) {
+                Section(L10n.t("Önbellek, E‑posta, Depolama ve Araçlar", en: "Cache, Mail, Storage & Tools")) {
                     row(info: report.redis, style: .of("redis"))
                     row(info: report.mailpit, style: .of("mailpit"))
                     row(info: report.phpmyadmin, style: .of("phpmyadmin"))
+                    if let minio = report.minio {
+                        row(info: minio, style: .of("minio"))
+                    }
+                    if let meili = report.meilisearch {
+                        row(info: meili, style: .of("meilisearch"))
+                    }
+                    if let cf = report.cloudflared {
+                        row(info: cf, style: .of("cloudflared"))
+                    }
                 }
             } else {
                 Section {

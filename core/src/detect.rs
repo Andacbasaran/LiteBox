@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BinaryInfo {
     pub name: String,
     pub version: String,
@@ -28,6 +28,12 @@ pub struct RuntimeReport {
     pub redis: BinaryInfo,
     pub mailpit: BinaryInfo,
     pub phpmyadmin: BinaryInfo,
+    #[serde(default)]
+    pub minio: BinaryInfo,
+    #[serde(default)]
+    pub meilisearch: BinaryInfo,
+    #[serde(default)]
+    pub cloudflared: BinaryInfo,
 }
 
 pub fn homebrew_prefix() -> PathBuf {
@@ -497,6 +503,89 @@ pub fn resolve_postgres_bin_dir(requested_version: Option<&str>) -> Option<PathB
     find_postgres_bin_dir()
 }
 
+pub fn detect_minio() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/minio"),
+        prefix.join("opt/minio/bin/minio"),
+        PathBuf::from("/opt/homebrew/bin/minio"),
+        PathBuf::from("/usr/local/bin/minio"),
+    ];
+    for bin in candidates {
+        if bin.exists() {
+            return BinaryInfo {
+                name: "minio".to_string(),
+                version: run_version(&bin, &["--version"]),
+                path: bin.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "minio".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "minio".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "minio".to_string(),
+    }
+}
+
+pub fn detect_meilisearch() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/meilisearch"),
+        prefix.join("opt/meilisearch/bin/meilisearch"),
+        PathBuf::from("/opt/homebrew/bin/meilisearch"),
+        PathBuf::from("/usr/local/bin/meilisearch"),
+    ];
+    for bin in candidates {
+        if bin.exists() {
+            return BinaryInfo {
+                name: "meilisearch".to_string(),
+                version: run_version(&bin, &["--version"]),
+                path: bin.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "meilisearch".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "meilisearch".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "meilisearch".to_string(),
+    }
+}
+
+pub fn detect_cloudflared() -> BinaryInfo {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/cloudflared"),
+        PathBuf::from("/opt/homebrew/bin/cloudflared"),
+        PathBuf::from("/usr/local/bin/cloudflared"),
+    ];
+    for bin in candidates {
+        if bin.exists() {
+            return BinaryInfo {
+                name: "cloudflared".to_string(),
+                version: run_version(&bin, &["--version"]),
+                path: bin.to_string_lossy().to_string(),
+                installed: true,
+                brew_formula: "cloudflared".to_string(),
+            };
+        }
+    }
+    BinaryInfo {
+        name: "cloudflared".to_string(),
+        version: "Not installed".to_string(),
+        path: String::new(),
+        installed: false,
+        brew_formula: "cloudflared".to_string(),
+    }
+}
+
 pub fn detect_all() -> RuntimeReport {
     let brew = find_brew();
     let php_versions = detect_php_versions();
@@ -513,6 +602,9 @@ pub fn detect_all() -> RuntimeReport {
         redis: detect_redis(),
         mailpit: detect_mailpit(),
         phpmyadmin: detect_phpmyadmin(),
+        minio: detect_minio(),
+        meilisearch: detect_meilisearch(),
+        cloudflared: detect_cloudflared(),
     }
 }
 
@@ -533,6 +625,9 @@ pub fn install_formula(formula: &str) -> Result<String> {
         "redis",
         "mailpit",
         "phpmyadmin",
+        "minio",
+        "meilisearch",
+        "cloudflared",
         "mkcert",
     ];
     if !allowed.contains(&formula) {

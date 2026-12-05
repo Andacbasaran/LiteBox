@@ -2,6 +2,22 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.7.0] - 2026-12-05
+
+### Added
+- **Zero-Password Wildcard `*.test` DNS (`litebox dns install`):** Built-in lightweight Rust UDP DNS responder (`127.0.0.1:15353`) paired with `/etc/resolver/test` + macOS LaunchDaemon so all `*.test` domains and subdomains resolve automatically with zero `/etc/hosts` editing or password prompts.
+- **Automatic Subdomain & Worker Web Routing:** Automatically routes `mail.<domain>`, `pma.<domain>`, `s3.<domain>`, `search.<domain>`, and custom worker web domains over HTTP & HTTPS (including `*.<domain>` wildcard TLS SANs).
+- **Native MinIO (S3) & Meilisearch Support:** Run isolated per-project MinIO S3 storage and Meilisearch full-text search engines natively via Homebrew, complete with `docker-compose.yml` import, `.env` snippets, port auto-fix, and macOS UI configuration.
+- **Instant Database Snapshots (`litebox snapshot`):** Create, list, restore, and delete compressed `.sql.gz` database restore points per project directly from the CLI or macOS UI.
+- **1-Click Public Share Tunnels (`litebox share`):** Expose any local project over a temporary public HTTPS URL via Cloudflare Quick Tunnel (`cloudflared`) with 1-click Start/Stop and Copy URL in the macOS UI.
+- **Built-in Local MCP Server (`litebox mcp`):** Stdio JSON-RPC 2.0 MCP server giving AI coding agents (Cursor, Claude Code, Antigravity) native tools for project status, start/stop/restart, logs, port auto-fix, snapshots, share tunnels, and project-scoped PHP command execution.
+- **Automatic CLI PHP Version Switcher (`litebox shell-init` / `litebox which-php`):** Zsh/Bash `chpwd` hook that automatically prepends the active project's configured Homebrew PHP version to `PATH`.
+- **Command Palette (`⌘K`):** Native SwiftUI Command Palette in `LiteBox.app` for instant keyboard-driven navigation, project toggling, terminal/browser launch, and DB snapshots.
+- **Optional CI Notarization Hook:** Added conditional `notarytool` signing/notarization support in `.github/workflows/release.yml` when Apple Developer secrets are configured.
+
+### Improved & Fixed
+- **Bilingual EN/TR Consistency & Docs Sync:** Localized remaining hardcoded Turkish UI strings and Rust proxy error messages, and updated `README.md` / `README.tr.md` architecture and CLI documentation.
+
 ## [0.6.8] - 2026-12-05
 
 ### Added

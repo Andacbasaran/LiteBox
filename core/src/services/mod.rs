@@ -1,17 +1,25 @@
 pub mod db_io;
+pub mod dns;
 pub mod proxy;
 pub mod runtime;
+pub mod share;
+pub mod snapshots;
 
 pub use db_io::{db_dump, db_import};
+pub use dns::{
+    dns_status, install_dns_helper, is_dns_helper_installed, run_dns_server, uninstall_dns_helper,
+};
 pub use proxy::{
     install_port80_helper, install_tls_helper, is_port80_helper_installed,
     is_port80_helper_outdated, run_tcp_proxy, run_tls_proxy, sync_hosts_file, sync_proxy_routes,
     tls_status, uninstall_port80_helper, uninstall_tls_helper,
 };
 pub use runtime::{
-    start_mailpit, start_mysql, start_php, start_phpmyadmin, start_postgres, start_redis,
-    start_worker,
+    start_mailpit, start_meilisearch, start_minio, start_mysql, start_php, start_phpmyadmin,
+    start_postgres, start_redis, start_worker,
 };
+pub use share::{share_status, start_share, stop_share};
+pub use snapshots::{create_snapshot, delete_snapshot, list_snapshots, restore_snapshot};
 
 use crate::config::{
     add_or_update_project, collect_registered_ports, ensure_project_dirs, find_free_port,
@@ -236,8 +244,10 @@ pub fn start_service(project: &ProjectConfig, service: &str) -> Result<u32> {
         "redis" => start_redis(project),
         "mailpit" => start_mailpit(project),
         "phpmyadmin" => start_phpmyadmin(project),
+        "minio" => start_minio(project),
+        "meilisearch" => start_meilisearch(project),
         other => bail!(
-            "Unknown service '{}'. Expected php, mysql, postgres, redis, mailpit, phpmyadmin, or worker:<name>.",
+            "Unknown service '{}'. Expected php, mysql, postgres, redis, mailpit, phpmyadmin, minio, meilisearch, or worker:<name>.",
             other
         ),
     }
@@ -262,6 +272,12 @@ pub fn start_project(project: &ProjectConfig) -> Result<ProjectStatus> {
     if project.phpmyadmin.enabled {
         start_phpmyadmin(project)?;
     }
+    if project.minio.enabled {
+        start_minio(project)?;
+    }
+    if project.meilisearch.enabled {
+        start_meilisearch(project)?;
+    }
     for worker in &project.workers {
         if worker.enabled && !worker.command.trim().is_empty() {
             let _ = start_worker(project, worker);
@@ -275,7 +291,7 @@ pub fn stop_project(project: &ProjectConfig) -> Result<ProjectStatus> {
     for worker in &project.workers {
         let _ = stop_service(&project.id, &format!("worker:{}", worker.name));
     }
-    for svc in ["phpmyadmin", "php", "mailpit", "redis", "postgres", "mysql"] {
+    for svc in ["share", "phpmyadmin", "php", "meilisearch", "minio", "mailpit", "redis", "postgres", "mysql"] {
         let _ = stop_service(&project.id, svc);
     }
     if let Ok(dirs) = ensure_project_dirs(&project.id) {
@@ -395,6 +411,12 @@ pub fn project_status_with_snapshot(
     let pma_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "phpmyadmin"))
         .map(|pid| snap.metrics_for_service(pid, "phpmyadmin"))
         .unwrap_or_default();
+    let minio_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "minio"))
+        .map(|pid| snap.metrics_for_service(pid, "minio"))
+        .unwrap_or_default();
+    let meili_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "meilisearch"))
+        .map(|pid| snap.metrics_for_service(pid, "meilisearch"))
+        .unwrap_or_default();
 
     let conflict_info = |enabled: bool, running: bool, check_port: u16| -> (bool, Option<String>) {
         if enabled && !running && is_port_busy(check_port) {
@@ -416,6 +438,9 @@ pub fn project_status_with_snapshot(
     let (mp_ui_conflict, mp_ui_owner) = conflict_info(project.mailpit.enabled, mailpit_metrics.running, project.mailpit.ui_port);
     let (mp_smtp_conflict, mp_smtp_owner) = conflict_info(project.mailpit.enabled, mailpit_metrics.running, project.mailpit.smtp_port);
     let (pma_conflict, pma_owner) = conflict_info(project.phpmyadmin.enabled, pma_metrics.running, project.phpmyadmin.port);
+    let (minio_api_conflict, minio_api_owner) = conflict_info(project.minio.enabled, minio_metrics.running, project.minio.port);
+    let (minio_ui_conflict, minio_ui_owner) = conflict_info(project.minio.enabled, minio_metrics.running, project.minio.console_port);
+    let (meili_conflict, meili_owner) = conflict_info(project.meilisearch.enabled, meili_metrics.running, project.meilisearch.port);
 
     let mut services = vec![
         ServiceStatus {
@@ -495,6 +520,26 @@ pub fn project_status_with_snapshot(
             port_conflict: pma_conflict,
             port_conflict_owner: pma_owner,
             metrics: pma_metrics,
+        },
+        ServiceStatus {
+            name: "minio".to_string(),
+            enabled: project.minio.enabled,
+            port: project.minio.port,
+            memory_limit: format!("Console {}", project.minio.console_port),
+            endpoint: format!("http://127.0.0.1:{}", project.minio.console_port),
+            port_conflict: minio_api_conflict || minio_ui_conflict,
+            port_conflict_owner: minio_api_owner.or(minio_ui_owner),
+            metrics: minio_metrics,
+        },
+        ServiceStatus {
+            name: "meilisearch".to_string(),
+            enabled: project.meilisearch.enabled,
+            port: project.meilisearch.port,
+            memory_limit: "Search".to_string(),
+            endpoint: format!("http://127.0.0.1:{}", project.meilisearch.port),
+            port_conflict: meili_conflict,
+            port_conflict_owner: meili_owner,
+            metrics: meili_metrics,
         },
     ];
 
@@ -609,6 +654,22 @@ pub fn auto_fix_ports(project: &ProjectConfig) -> Result<ProjectConfig> {
         }
         reserved.insert(updated.phpmyadmin.port);
     }
+    if updated.minio.enabled && !is_running("minio") {
+        if reserved.contains(&updated.minio.port) || is_port_busy(updated.minio.port) {
+            updated.minio.port = find_free_port(updated.minio.port.max(9000), &reserved);
+        }
+        reserved.insert(updated.minio.port);
+        if reserved.contains(&updated.minio.console_port) || is_port_busy(updated.minio.console_port) {
+            updated.minio.console_port = find_free_port(updated.minio.console_port.max(9001), &reserved);
+        }
+        reserved.insert(updated.minio.console_port);
+    }
+    if updated.meilisearch.enabled && !is_running("meilisearch") {
+        if reserved.contains(&updated.meilisearch.port) || is_port_busy(updated.meilisearch.port) {
+            updated.meilisearch.port = find_free_port(updated.meilisearch.port.max(7700), &reserved);
+        }
+        reserved.insert(updated.meilisearch.port);
+    }
 
     add_or_update_project(updated)
 }
@@ -617,7 +678,7 @@ pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String
     let dirs = ensure_project_dirs(project_id)?;
     if service == "all" {
         let mut combined = String::new();
-        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"] {
+        for svc in ["php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin", "minio", "meilisearch"] {
             let text = tail_file(&log_file(&dirs.logs_dir, svc), lines / 4 + 10);
             if !text.is_empty() {
                 combined.push_str(&format!("=== {} ===\n{}\n\n", svc.to_uppercase(), text));

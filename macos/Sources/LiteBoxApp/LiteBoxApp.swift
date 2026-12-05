@@ -41,6 +41,11 @@ struct LiteBoxApp: App {
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu(L10n.t("Projeler", en: "Projects")) {
+                Button(L10n.t("Komut Paleti…", en: "Command Palette…")) {
+                    appState.showingCommandPalette.toggle()
+                }
+                .keyboardShortcut("k")
+
                 Button(L10n.t("Yenile", en: "Refresh")) {
                     Task { await appState.refreshAll() }
                 }

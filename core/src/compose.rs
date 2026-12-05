@@ -1,6 +1,7 @@
 use crate::config::{
-    collect_registered_ports, find_free_port, load_registry, slugify, MailpitConfig, MysqlConfig,
-    PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig,
+    collect_registered_ports, find_free_port, load_registry, slugify, MailpitConfig,
+    MeilisearchConfig, MinioConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig,
+    ProjectConfig, RedisConfig,
 };
 use anyhow::{bail, Context, Result};
 use serde_yaml::Value;
@@ -216,6 +217,8 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
     let mut redis = RedisConfig::default();
     let mut mailpit = MailpitConfig::default();
     let mut phpmyadmin = PhpMyAdminConfig::default();
+    let mut minio = MinioConfig::default();
+    let mut meilisearch = MeilisearchConfig::default();
 
     for (svc_key, svc_val) in services {
         let key = svc_key.as_str().unwrap_or("").to_ascii_lowercase();
@@ -275,6 +278,34 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
             reserved.insert(mailpit.smtp_port);
             mailpit.ui_port = find_free_port(ui_pref, &reserved);
             reserved.insert(mailpit.ui_port);
+        } else if image.contains("minio") || key.contains("minio") {
+            minio.enabled = true;
+            let api_pref = ports.iter().copied().find(|&p| p == 9000 || p % 10 == 0).unwrap_or(9000);
+            let ui_pref = ports.iter().copied().find(|&p| p != api_pref).unwrap_or(9001);
+            minio.port = find_free_port(api_pref, &reserved);
+            reserved.insert(minio.port);
+            minio.console_port = find_free_port(ui_pref, &reserved);
+            reserved.insert(minio.console_port);
+            if let Some(user) = env.get("MINIO_ROOT_USER") {
+                if !user.is_empty() && !user.starts_with('$') {
+                    minio.access_key = user.clone();
+                }
+            }
+            if let Some(pw) = env.get("MINIO_ROOT_PASSWORD") {
+                if !pw.is_empty() && !pw.starts_with('$') {
+                    minio.secret_key = pw.clone();
+                }
+            }
+        } else if image.contains("meilisearch") || key.contains("meilisearch") {
+            meilisearch.enabled = true;
+            let preferred = ports.first().copied().unwrap_or(7700);
+            meilisearch.port = find_free_port(preferred, &reserved);
+            reserved.insert(meilisearch.port);
+            if let Some(mk) = env.get("MEILI_MASTER_KEY") {
+                if !mk.is_empty() && !mk.starts_with('$') {
+                    meilisearch.master_key = Some(mk.clone());
+                }
+            }
         } else if image.contains("phpmyadmin") || key.contains("phpmyadmin") || key == "pma" {
             phpmyadmin.enabled = true;
             let preferred = ports.first().copied().unwrap_or(8080);
@@ -334,6 +365,8 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
         redis,
         mailpit,
         phpmyadmin,
+        minio,
+        meilisearch,
         workers: Vec::new(),
     })
 }

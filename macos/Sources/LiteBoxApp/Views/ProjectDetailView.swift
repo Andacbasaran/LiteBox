@@ -23,6 +23,7 @@ struct ProjectDetailView: View {
     @State private var activeTab: ProjectDetailTab = .services
     @State private var logSearch: String = ""
     @State private var selectedDbEngine: String = "mysql"
+    @State private var snapshotLabel: String = ""
 
     private var activeDbEngine: String {
         if project.config.mysql.enabled && project.config.postgres.enabled {
@@ -48,7 +49,9 @@ struct ProjectDetailView: View {
         let matched = appState.logsText
             .components(separatedBy: .newlines)
             .filter { $0.localizedCaseInsensitiveContains(q) }
-        return matched.isEmpty ? "'\(q)' ile eşleşen satır bulunamadı." : matched.joined(separator: "\n")
+        return matched.isEmpty
+            ? L10n.t("'\(q)' ile eşleşen satır bulunamadı.", en: "No lines matching '\(q)'.")
+            : matched.joined(separator: "\n")
     }
 
     var body: some View {
@@ -529,9 +532,12 @@ struct ProjectDetailView: View {
                     HStack {
                         IconTile(symbol: "externaldrive.badge.timemachine", tint: .blue, size: 28)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Veritabanı Yedekleme ve İçe Aktarma")
+                            Text(L10n.t("Veritabanı Yedekleme ve İçe Aktarma", en: "Database Backup & Restore"))
                                 .font(.headline)
-                            Text("Çalışan \(activeDbEngine == "postgres" ? "PostgreSQL" : "MySQL") veritabanından tek tıkla .sql yedeği alın veya mevcut bir .sql dosyasını aktarın.")
+                            Text(L10n.t(
+                                "Çalışan \(activeDbEngine == "postgres" ? "PostgreSQL" : "MySQL") veritabanından tek tıkla .sql yedeği alın veya mevcut bir .sql dosyasını aktarın.",
+                                en: "Export or import .sql / .sql.gz files for the running \(activeDbEngine == "postgres" ? "PostgreSQL" : "MySQL") database."
+                            ))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -550,7 +556,7 @@ struct ProjectDetailView: View {
                         Button {
                             appState.dumpDatabase(project: project, compressed: false, engine: activeDbEngine)
                         } label: {
-                            Label("SQL Yedeği (.sql)", systemImage: "square.and.arrow.up")
+                            Label(L10n.t("SQL Yedeği (.sql)", en: "SQL Dump (.sql)"), systemImage: "square.and.arrow.up")
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(appState.isBusy || !isRunning)
@@ -558,19 +564,19 @@ struct ProjectDetailView: View {
                         Button {
                             appState.dumpDatabase(project: project, compressed: true, engine: activeDbEngine)
                         } label: {
-                            Label("Sıkıştırılmış (.sql.gz)", systemImage: "archivebox")
+                            Label(L10n.t("Sıkıştırılmış (.sql.gz)", en: "Compressed (.sql.gz)"), systemImage: "archivebox")
                         }
                         .disabled(appState.isBusy || !isRunning)
 
                         Button {
                             appState.importDatabase(project: project, engine: activeDbEngine)
                         } label: {
-                            Label("İçe Aktar (.sql / .gz)", systemImage: "square.and.arrow.down")
+                            Label(L10n.t("İçe Aktar (.sql / .gz)", en: "Import (.sql / .gz)"), systemImage: "square.and.arrow.down")
                         }
                         .disabled(appState.isBusy || !isRunning)
 
                         if !isRunning {
-                            Text("Yedekleme için önce servisi başlatın.")
+                            Text(L10n.t("Yedekleme için önce servisi başlatın.", en: "Start the project before backing up."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -582,6 +588,134 @@ struct ProjectDetailView: View {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
                 )
+
+                // DB Snapshots Card
+                let snapshots = appState.snapshotsByProject[project.id] ?? []
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        IconTile(symbol: "camera.aperture", tint: .purple, size: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L10n.t("Hızlı Veritabanı Snapshot'ları", en: "Instant Database Snapshots"))
+                                .font(.headline)
+                            Text(L10n.t("Migration veya seed öncesi sıkıştırılmış anlık nokta alın ve tek tıkla geri dönün.", en: "Capture compressed restore points before migrations and roll back in 1 click."))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 8) {
+                        TextField(L10n.t("Etiket (örn: before-migration)", en: "Label (e.g. before-migration)"), text: $snapshotLabel)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 240)
+                        Button {
+                            let lbl = snapshotLabel
+                            snapshotLabel = ""
+                            Task { await appState.createSnapshot(projectId: project.id, label: lbl, engine: activeDbEngine) }
+                        } label: {
+                            Label(L10n.t("Snapshot Al", en: "Take Snapshot"), systemImage: "plus.circle")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(appState.isBusy || !isRunning)
+                    }
+                    if !snapshots.isEmpty {
+                        Divider()
+                        ForEach(snapshots) { snap in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(snap.label)
+                                        .font(.callout.weight(.medium))
+                                    Text("\(snap.engine.uppercased()) · \(String(format: "%.1f KB", Double(snap.size_bytes) / 1024.0)) · \(Date(timeIntervalSince1970: TimeInterval(snap.created_unix)).formatted(date: .abbreviated, time: .shortened))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button(L10n.t("Geri Yükle", en: "Restore")) {
+                                    Task { await appState.restoreSnapshot(projectId: project.id, snapshotId: snap.id) }
+                                }
+                                .controlSize(.small)
+                                .disabled(appState.isBusy || !isRunning)
+
+                                Button(role: .destructive) {
+                                    Task { await appState.deleteSnapshot(projectId: project.id, snapshotId: snap.id) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(appState.isBusy)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+                )
+                .task(id: project.id) {
+                    await appState.loadSnapshots(for: project.id)
+                }
+            }
+
+            // 1-Click Public Share Tunnel Card
+            let share = appState.shareStatusByProject[project.id]
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    IconTile(symbol: "globe", tint: .orange, size: 28)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("Genel Paylaşım Tüneli (Cloudflare Quick Tunnel)", en: "Public Share Tunnel (Cloudflare Quick Tunnel)"))
+                            .font(.headline)
+                        Text(L10n.t("Hesap gerektirmeden geçici HTTPS URL ile demo veya webhook testi yapın.", en: "Share your local app over a temporary HTTPS URL for demos or webhooks — no account required."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let share, share.active {
+                        Button(L10n.t("Tüneli Kapat", en: "Stop Tunnel"), role: .destructive) {
+                            Task { await appState.stopShare(for: project.id) }
+                        }
+                        .controlSize(.small)
+                        .disabled(appState.isBusy)
+                    } else {
+                        Button {
+                            Task { await appState.startShare(for: project.id) }
+                        } label: {
+                            Label(L10n.t("Paylaşımı Başlat", en: "Start Share"), systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(appState.isBusy || !isRunning)
+                    }
+                }
+                if let share, share.active, let url = share.url {
+                    HStack(spacing: 8) {
+                        Text(url)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button(L10n.t("Kopyala", en: "Copy")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(url, forType: .string)
+                            appState.showToast(L10n.t("URL kopyalandı", en: "URL copied"))
+                        }
+                        .controlSize(.small)
+                        Button(L10n.t("Aç", en: "Open")) {
+                            if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+                        }
+                        .controlSize(.small)
+                    }
+                    .padding(10)
+                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+            .padding(14)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+            )
+            .task(id: project.id) {
+                await appState.refreshShareStatus(for: project.id)
             }
 
             // .env Card
@@ -765,7 +899,7 @@ struct ServiceRow: View {
                 StatusPill(text: "Durdu", color: .secondary)
             }
 
-            let isWeb = svc.name == "php" || svc.name == "mailpit" || svc.name == "phpmyadmin"
+            let isWeb = svc.name == "php" || svc.name == "mailpit" || svc.name == "phpmyadmin" || svc.name == "minio" || svc.name == "meilisearch"
             Button {
                 if isWeb, let url = URL(string: svc.endpoint) {
                     NSWorkspace.shared.open(url)

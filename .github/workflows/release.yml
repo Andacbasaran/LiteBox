@@ -40,7 +40,21 @@ jobs:
             VERSION="${VERSION#v}"
           fi
           chmod +x scripts/build-app.sh scripts/package-release.sh
+          ./scripts/build-app.sh "$VERSION" "${{ matrix.arch }}"
+          if [ -n "${APPLE_DEVELOPER_ID:-}" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+            echo "Signing and notarizing LiteBox.app with Apple Developer ID..."
+            codesign --force --deep --options runtime --timestamp --sign "$APPLE_DEVELOPER_ID" dist/LiteBox.app
+            ditto -c -k --keepParent dist/LiteBox.app dist/LiteBox-notarize.zip
+            xcrun notarytool submit dist/LiteBox-notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple dist/LiteBox.app
+            rm -f dist/LiteBox-notarize.zip
+          fi
           ./scripts/package-release.sh "$VERSION" "${{ matrix.arch }}"
+        env:
+          APPLE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

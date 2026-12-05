@@ -225,6 +225,9 @@ pub fn comm_matches_service(comm: &str, service: &str) -> bool {
         "postgres" => lower.contains("postgres"),
         "redis" => lower.contains("redis"),
         "mailpit" => lower.contains("mailpit"),
+        "minio" => lower.contains("minio"),
+        "meilisearch" => lower.contains("meilisearch"),
+        "share" => lower.contains("cloudflared"),
         _ => true,
     }
 }

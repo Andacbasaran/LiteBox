@@ -15,6 +15,8 @@ struct WorkerConfig: Codable, Sendable, Hashable, Identifiable {
     var name: String
     var command: String
     var enabled: Bool
+    var port: Int?
+    var domain: String?
 }
 
 struct GlobalSettings: Codable, Sendable, Equatable {
@@ -58,6 +60,20 @@ struct PhpMyAdminConfig: Codable, Sendable, Hashable {
     var port: Int
 }
 
+struct MinioConfig: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var port: Int
+    var console_port: Int
+    var access_key: String
+    var secret_key: String
+}
+
+struct MeilisearchConfig: Codable, Sendable, Hashable {
+    var enabled: Bool
+    var port: Int
+    var master_key: String?
+}
+
 struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -70,6 +86,8 @@ struct ProjectConfig: Codable, Sendable, Identifiable, Hashable {
     var redis: RedisConfig
     var mailpit: MailpitConfig
     var phpmyadmin: PhpMyAdminConfig
+    var minio: MinioConfig?
+    var meilisearch: MeilisearchConfig?
     var workers: [WorkerConfig]?
 }
 
@@ -151,6 +169,9 @@ struct RuntimeReport: Codable, Sendable {
     var redis: BinaryInfo
     var mailpit: BinaryInfo
     var phpmyadmin: BinaryInfo
+    var minio: BinaryInfo?
+    var meilisearch: BinaryInfo?
+    var cloudflared: BinaryInfo?
 }
 
 struct SyncHostsResponse: Codable, Sendable {
@@ -176,6 +197,32 @@ struct TlsHelperStatus: Codable, Sendable {
     var cert_exists: Bool
     var cert_path: String
     var mkcert_available: Bool
+}
+
+struct DnsHelperStatus: Codable, Sendable {
+    var ok: Bool
+    var installed: Bool
+    var resolver_configured: Bool
+    var listen_addr: String
+    var tld: String
+}
+
+struct SnapshotInfo: Codable, Sendable, Identifiable, Hashable {
+    var id: String
+    var filename: String
+    var path: String
+    var engine: String
+    var label: String
+    var size_bytes: UInt64
+    var created_unix: UInt64
+}
+
+struct ShareStatus: Codable, Sendable, Hashable {
+    var active: Bool
+    var url: String?
+    var pid: Int?
+    var target_url: String
+    var cloudflared_installed: Bool
 }
 
 struct LogsResponse: Codable, Sendable {

@@ -46,6 +46,13 @@ struct NewProjectSheet: View {
     @State private var phpmyadminEnabled = false
     @State private var phpmyadminPort = "8080"
 
+    @State private var minioEnabled = false
+    @State private var minioPort = "9000"
+    @State private var minioConsolePort = "9001"
+
+    @State private var meilisearchEnabled = false
+    @State private var meilisearchPort = "7700"
+
     private var availablePhpVersions: [String] {
         var opts = ["auto"]
         if let report = appState.runtimeReport {
@@ -177,6 +184,21 @@ struct NewProjectSheet: View {
                     }
                 }
 
+                Section(L10n.t("MinIO (S3 Uyumlu Yerel Depolama)", en: "MinIO (S3-Compatible Local Storage)")) {
+                    Toggle(L10n.t("MinIO Aktif", en: "Enable MinIO"), isOn: $minioEnabled)
+                    if minioEnabled {
+                        TextField("S3 API Port", text: $minioPort)
+                        TextField("Console UI Port", text: $minioConsolePort)
+                    }
+                }
+
+                Section(L10n.t("Meilisearch (Hızlı Tam Metin Arama)", en: "Meilisearch (Full-Text Search Engine)")) {
+                    Toggle(L10n.t("Meilisearch Aktif", en: "Enable Meilisearch"), isOn: $meilisearchEnabled)
+                    if meilisearchEnabled {
+                        TextField("HTTP Port", text: $meilisearchPort)
+                    }
+                }
+
                 Section {
                     ForEach(Array(workers.enumerated()), id: \.offset) { idx, w in
                         HStack {
@@ -272,6 +294,11 @@ struct NewProjectSheet: View {
                             mailpitUiPort: Int(mailpitUiPort) ?? 8025,
                             phpmyadminEnabled: phpmyadminEnabled,
                             phpmyadminPort: Int(phpmyadminPort) ?? 8080,
+                            minioEnabled: minioEnabled,
+                            minioPort: Int(minioPort) ?? 9000,
+                            minioConsolePort: Int(minioConsolePort) ?? 9001,
+                            meilisearchEnabled: meilisearchEnabled,
+                            meilisearchPort: Int(meilisearchPort) ?? 7700,
                             workers: workers
                         )
                         dismiss()
@@ -315,6 +342,15 @@ struct NewProjectSheet: View {
                 mailpitUiPort = String(e.mailpit.ui_port)
                 phpmyadminEnabled = e.phpmyadmin.enabled
                 phpmyadminPort = String(e.phpmyadmin.port)
+                if let m = e.minio {
+                    minioEnabled = m.enabled
+                    minioPort = String(m.port)
+                    minioConsolePort = String(m.console_port)
+                }
+                if let ms = e.meilisearch {
+                    meilisearchEnabled = ms.enabled
+                    meilisearchPort = String(ms.port)
+                }
             }
         }
     }

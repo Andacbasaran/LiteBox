@@ -721,6 +721,8 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             redis,
             mailpit,
             phpmyadmin,
+            minio: Default::default(),
+            meilisearch: Default::default(),
             workers: Vec::new(),
         };
 
@@ -1423,6 +1425,8 @@ mod tests {
             },
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            minio: Default::default(),
+            meilisearch: Default::default(),
             workers: Vec::new(),
         };
 

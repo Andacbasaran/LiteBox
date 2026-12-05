@@ -30,18 +30,52 @@ pub fn sync_proxy_routes() -> Result<()> {
     let reg = load_registry().unwrap_or_default();
     let mut routes: HashMap<String, String> = HashMap::new();
     for p in &reg.projects {
-        if !p.php.enabled {
-            continue;
-        }
         if let Some(ref domain) = p.domain {
             let clean = domain.trim().to_ascii_lowercase();
             if !clean.is_empty() {
-                let target_port = if p.php.port < 1024 {
-                    18000u16.saturating_add(p.php.port)
-                } else {
-                    p.php.port
-                };
-                routes.insert(clean, format!("127.0.0.1:{}", target_port));
+                if p.php.enabled {
+                    let target_port = if p.php.port < 1024 {
+                        18000u16.saturating_add(p.php.port)
+                    } else {
+                        p.php.port
+                    };
+                    routes.insert(clean.clone(), format!("127.0.0.1:{}", target_port));
+                }
+                if p.mailpit.enabled {
+                    routes.insert(
+                        format!("mail.{}", clean),
+                        format!("127.0.0.1:{}", p.mailpit.ui_port),
+                    );
+                }
+                if p.phpmyadmin.enabled {
+                    routes.insert(
+                        format!("pma.{}", clean),
+                        format!("127.0.0.1:{}", p.phpmyadmin.port),
+                    );
+                }
+                if p.minio.enabled {
+                    routes.insert(
+                        format!("s3.{}", clean),
+                        format!("127.0.0.1:{}", p.minio.console_port),
+                    );
+                }
+                if p.meilisearch.enabled {
+                    routes.insert(
+                        format!("search.{}", clean),
+                        format!("127.0.0.1:{}", p.meilisearch.port),
+                    );
+                }
+            }
+        }
+        for w in &p.workers {
+            if !w.enabled {
+                continue;
+            }
+            if let (Some(ref wdomain), Some(wport)) = (&w.domain, w.port) {
+                let clean = wdomain.trim().to_ascii_lowercase();
+                if !clean.is_empty() && wport > 0 {
+                    routes.insert(clean, format!("127.0.0.1:{}", wport));
+                }
             }
         }
     }
@@ -114,11 +148,11 @@ pub fn sync_hosts_file() -> Result<Vec<String>> {
             &format!("do shell script \"{}\" with administrator privileges", escaped),
         ])
         .output()
-        .context("/etc/hosts güncellenemedi")?;
+        .context("Failed to update /etc/hosts")?;
     let _ = fs::remove_file(&tmp_hosts);
     if !osa.status.success() {
         bail!(
-            "/etc/hosts güncellenemedi: {}",
+            "Failed to update /etc/hosts: {}",
             String::from_utf8_lossy(&osa.stderr)
         );
     }
@@ -371,8 +405,22 @@ fn collect_tls_domains() -> Vec<String> {
         for p in reg.projects {
             if let Some(d) = p.domain {
                 let clean = d.trim().to_ascii_lowercase();
-                if !clean.is_empty() && !domains.contains(&clean) {
-                    domains.push(clean);
+                if !clean.is_empty() {
+                    if !domains.contains(&clean) {
+                        domains.push(clean.clone());
+                    }
+                    let wildcard_sub = format!("*.{}", clean);
+                    if !domains.contains(&wildcard_sub) {
+                        domains.push(wildcard_sub);
+                    }
+                }
+            }
+            for w in p.workers {
+                if let Some(wd) = w.domain {
+                    let clean = wd.trim().to_ascii_lowercase();
+                    if !clean.is_empty() && !domains.contains(&clean) {
+                        domains.push(clean);
+                    }
                 }
             }
         }
@@ -401,10 +449,10 @@ pub fn generate_local_tls_certs() -> Result<(PathBuf, PathBuf, Option<PathBuf>)>
             cmd.arg(d);
         }
         cmd.arg("127.0.0.1");
-        let out = cmd.output().context("mkcert sertifika üretemedi")?;
+        let out = cmd.output().context("mkcert failed to generate certificate")?;
         if !out.status.success() {
             bail!(
-                "mkcert sertifika üretemedi: {}",
+                "mkcert failed to generate certificate: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
         }
@@ -412,7 +460,7 @@ pub fn generate_local_tls_certs() -> Result<(PathBuf, PathBuf, Option<PathBuf>)>
     }
 
     let openssl = find_openssl()
-        .ok_or_else(|| anyhow::anyhow!("mkcert veya openssl bulunamadı. 'brew install mkcert' çalıştırın."))?;
+        .ok_or_else(|| anyhow::anyhow!("Neither mkcert nor openssl was found. Run 'brew install mkcert'."))?;
     let ca_cert = dir.join("litebox-ca.pem");
     let ca_key = dir.join("litebox-ca-key.pem");
     let csr_path = dir.join("litebox.csr");
@@ -436,10 +484,10 @@ pub fn generate_local_tls_certs() -> Result<(PathBuf, PathBuf, Option<PathBuf>)>
             .arg("-out")
             .arg(&ca_cert)
             .output()
-            .context("Yerel Root CA oluşturulamadı")?;
+            .context("Failed to generate local Root CA")?;
         if !out.status.success() {
             bail!(
-                "Yerel Root CA oluşturulamadı: {}",
+                "Failed to generate local Root CA: {}",
                 String::from_utf8_lossy(&out.stderr)
             );
         }
@@ -477,10 +525,10 @@ pub fn generate_local_tls_certs() -> Result<(PathBuf, PathBuf, Option<PathBuf>)>
         .arg("-out")
         .arg(&csr_path)
         .output()
-        .context("TLS CSR oluşturulamadı")?;
+        .context("Failed to generate TLS CSR")?;
     if !csr_out.status.success() {
         bail!(
-            "TLS CSR oluşturulamadı: {}",
+            "Failed to generate TLS CSR: {}",
             String::from_utf8_lossy(&csr_out.stderr)
         );
     }
@@ -497,12 +545,12 @@ pub fn generate_local_tls_certs() -> Result<(PathBuf, PathBuf, Option<PathBuf>)>
         .arg("-extfile")
         .arg(&ext_path)
         .output()
-        .context("TLS sertifikası imzalanamadı")?;
+        .context("Failed to sign TLS certificate")?;
     let _ = fs::remove_file(&csr_path);
     let _ = fs::remove_file(&ext_path);
     if !sign_out.status.success() {
         bail!(
-            "TLS sertifikası imzalanamadı: {}",
+            "Failed to sign TLS certificate: {}",
             String::from_utf8_lossy(&sign_out.stderr)
         );
     }
@@ -583,11 +631,11 @@ pub fn install_tls_helper() -> Result<TlsStatus> {
             &format!("do shell script \"{}\" with administrator privileges", escaped),
         ])
         .output()
-        .context("Yerel HTTPS (Port 443) köprüsü kurulamadı")?;
+        .context("Failed to install local HTTPS (Port 443) bridge")?;
     let _ = fs::remove_file(&tmp_plist);
     if !osa.status.success() {
         bail!(
-            "Yerel HTTPS (Port 443) köprüsü kurulamadı: {}",
+            "Failed to install local HTTPS (Port 443) bridge: {}",
             String::from_utf8_lossy(&osa.stderr)
         );
     }
@@ -607,10 +655,10 @@ pub fn uninstall_tls_helper() -> Result<TlsStatus> {
             &format!("do shell script \"{}\" with administrator privileges", escaped),
         ])
         .output()
-        .context("Yerel HTTPS (Port 443) köprüsü kaldırılamadı")?;
+        .context("Failed to uninstall local HTTPS (Port 443) bridge")?;
     if !osa.status.success() {
         bail!(
-            "Yerel HTTPS (Port 443) köprüsü kaldırılamadı: {}",
+            "Failed to uninstall local HTTPS (Port 443) bridge: {}",
             String::from_utf8_lossy(&osa.stderr)
         );
     }

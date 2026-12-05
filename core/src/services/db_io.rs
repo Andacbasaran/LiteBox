@@ -295,6 +295,8 @@ mod tests {
             redis: RedisConfig::default(),
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            minio: Default::default(),
+            meilisearch: Default::default(),
             workers: Vec::new(),
         }
     }

@@ -1,7 +1,8 @@
 use crate::config::{bind_host, ensure_project_dirs, litebox_home, slugify, ProjectConfig, WorkerConfig};
 use crate::detect::{
-    detect_mailpit, detect_postgres, detect_redis, find_mysql_client, homebrew_prefix,
-    resolve_mysql_binary, resolve_php_binary, resolve_postgres_bin_dir,
+    detect_mailpit, detect_meilisearch, detect_minio, detect_postgres, detect_redis,
+    find_mysql_client, homebrew_prefix, resolve_mysql_binary, resolve_php_binary,
+    resolve_postgres_bin_dir,
 };
 use crate::metrics::{is_port_busy, pid_matches_service_live, read_pid_file};
 use super::{
@@ -723,7 +724,7 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     }
 
     let php_bin = resolve_php_binary("auto")
-        .ok_or_else(|| anyhow::anyhow!("PHP bulunamadı. phpMyAdmin için PHP gereklidir (brew install php)."))?;
+        .ok_or_else(|| anyhow::anyhow!("PHP not found. PHP is required for phpMyAdmin (brew install php)."))?;
     let pma_dir = ensure_phpmyadmin_installed()?;
     let tmp_dir = dirs.phpmyadmin_dir.join("tmp");
     fs::create_dir_all(&tmp_dir)?;
@@ -754,6 +755,101 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
     fs::write(&pfile, pid.to_string())?;
     touch_started_at(&dirs.pids_dir);
     verify_started(pid, &lfile, 250, "phpMyAdmin")?;
+    Ok(pid)
+}
+
+pub fn start_minio(project: &ProjectConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let pfile = pid_file(&dirs.pids_dir, "minio");
+    if let Some(pid) = read_pid_file(&pfile) {
+        if pid_matches_service_live(pid, "minio") {
+            return Ok(pid);
+        }
+    }
+
+    if is_port_busy(project.minio.port) {
+        bail!(
+            "Port {} is already in use. Change MinIO API port in project settings.",
+            project.minio.port
+        );
+    }
+    if is_port_busy(project.minio.console_port) {
+        bail!(
+            "Port {} is already in use. Change MinIO Console port in project settings.",
+            project.minio.console_port
+        );
+    }
+
+    let minio_info = detect_minio();
+    if !minio_info.installed {
+        bail!("MinIO not found. Install it via Homebrew: brew install minio");
+    }
+
+    let lfile = log_file(&dirs.logs_dir, "minio");
+    let host = bind_host();
+    let api_addr = format!("{}:{}", host, project.minio.port);
+    let console_addr = format!("{}:{}", host, project.minio.console_port);
+
+    let mut cmd = Command::new(&minio_info.path);
+    cmd.args([
+        "server",
+        "--address",
+        &api_addr,
+        "--console-address",
+        &console_addr,
+    ])
+    .arg(&dirs.minio_dir)
+    .env("MINIO_ROOT_USER", &project.minio.access_key)
+    .env("MINIO_ROOT_PASSWORD", &project.minio.secret_key);
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 300, "MinIO")?;
+    Ok(pid)
+}
+
+pub fn start_meilisearch(project: &ProjectConfig) -> Result<u32> {
+    let dirs = ensure_project_dirs(&project.id)?;
+    let pfile = pid_file(&dirs.pids_dir, "meilisearch");
+    if let Some(pid) = read_pid_file(&pfile) {
+        if pid_matches_service_live(pid, "meilisearch") {
+            return Ok(pid);
+        }
+    }
+
+    if is_port_busy(project.meilisearch.port) {
+        bail!(
+            "Port {} is already in use. Change Meilisearch port in project settings.",
+            project.meilisearch.port
+        );
+    }
+
+    let ms_info = detect_meilisearch();
+    if !ms_info.installed {
+        bail!("Meilisearch not found. Install it via Homebrew: brew install meilisearch");
+    }
+
+    let lfile = log_file(&dirs.logs_dir, "meilisearch");
+    let addr = format!("{}:{}", bind_host(), project.meilisearch.port);
+    let db_path = dirs.meilisearch_dir.join("data.ms");
+
+    let mut cmd = Command::new(&ms_info.path);
+    cmd.arg("--http-addr")
+        .arg(&addr)
+        .arg("--db-path")
+        .arg(&db_path)
+        .arg("--no-analytics");
+    if let Some(ref key) = project.meilisearch.master_key {
+        if !key.trim().is_empty() {
+            cmd.arg("--master-key").arg(key.trim());
+        }
+    }
+
+    let pid = spawn_detached(cmd, &lfile)?;
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 300, "Meilisearch")?;
     Ok(pid)
 }
 

@@ -35,7 +35,10 @@ final class AppState: ObservableObject {
     @Published var toastMessage: String?
     @Published var showingNewProjectSheet: Bool = false
     @Published var showingDockerImportSheet: Bool = false
+    @Published var showingCommandPalette: Bool = false
     @Published var editingProject: ProjectConfig?
+    @Published var snapshotsByProject: [String: [SnapshotInfo]] = [:]
+    @Published var shareStatusByProject: [String: ShareStatus] = [:]
     @Published var ramHistory: [RamSample] = []
     @AppStorage("autoSleepEnabled") var autoSleepEnabled: Bool = false
     @AppStorage("stopServicesOnQuit") var stopServicesOnQuit: Bool = false
@@ -330,6 +333,11 @@ final class AppState: ObservableObject {
         mailpitUiPort: Int,
         phpmyadminEnabled: Bool,
         phpmyadminPort: Int,
+        minioEnabled: Bool = false,
+        minioPort: Int = 9000,
+        minioConsolePort: Int = 9001,
+        meilisearchEnabled: Bool = false,
+        meilisearchPort: Int = 7700,
         workers: [WorkerConfig] = []
     ) async {
         await performAction("Proje kaydediliyor...") {
@@ -359,7 +367,12 @@ final class AppState: ObservableObject {
                 "--mailpit-smtp-port", String(mailpitSmtpPort),
                 "--mailpit-ui-port", String(mailpitUiPort),
                 "--phpmyadmin", phpmyadminEnabled ? "true" : "false",
-                "--phpmyadmin-port", String(phpmyadminPort)
+                "--phpmyadmin-port", String(phpmyadminPort),
+                "--minio", minioEnabled ? "true" : "false",
+                "--minio-port", String(minioPort),
+                "--minio-console-port", String(minioConsolePort),
+                "--meilisearch", meilisearchEnabled ? "true" : "false",
+                "--meilisearch-port", String(meilisearchPort)
             ]
             if !id.isEmpty {
                 args.append(contentsOf: ["--id", id])
@@ -484,6 +497,68 @@ final class AppState: ObservableObject {
                     self.showToast(res.message)
                 }
             }
+        }
+    }
+
+    func loadSnapshots(for projectId: String) async {
+        if let list = try? await CoreBridge.shared.run(["snapshot", "list", projectId], as: [SnapshotInfo].self) {
+            snapshotsByProject[projectId] = list
+        }
+    }
+
+    func createSnapshot(projectId: String, label: String = "", engine: String? = nil) async {
+        await performAction(L10n.t("Snapshot oluşturuluyor…", en: "Creating snapshot…")) {
+            var args = ["snapshot", "create", projectId]
+            if !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                args.append(contentsOf: ["--label", label.trimmingCharacters(in: .whitespacesAndNewlines)])
+            }
+            if let engine {
+                args.append(contentsOf: ["--engine", engine])
+            }
+            let info = try await CoreBridge.shared.run(args, as: SnapshotInfo.self, timeoutSeconds: 600)
+            await self.loadSnapshots(for: projectId)
+            self.showToast(L10n.t("Snapshot oluşturuldu: \(info.label)", en: "Snapshot created: \(info.label)"))
+        }
+    }
+
+    func restoreSnapshot(projectId: String, snapshotId: String) async {
+        await performAction(L10n.t("Snapshot geri yükleniyor…", en: "Restoring snapshot…")) {
+            _ = try await CoreBridge.shared.runRaw(["snapshot", "restore", projectId, "--id", snapshotId], timeoutSeconds: 600)
+            self.showToast(L10n.t("Snapshot geri yüklendi", en: "Snapshot restored"))
+        }
+    }
+
+    func deleteSnapshot(projectId: String, snapshotId: String) async {
+        await performAction(L10n.t("Snapshot siliniyor…", en: "Deleting snapshot…")) {
+            _ = try await CoreBridge.shared.runRaw(["snapshot", "delete", projectId, "--id", snapshotId])
+            await self.loadSnapshots(for: projectId)
+            self.showToast(L10n.t("Snapshot silindi", en: "Snapshot deleted"))
+        }
+    }
+
+    func refreshShareStatus(for projectId: String) async {
+        if let st = try? await CoreBridge.shared.run(["share", "status", projectId], as: ShareStatus.self) {
+            shareStatusByProject[projectId] = st
+        }
+    }
+
+    func startShare(for projectId: String) async {
+        await performAction(L10n.t("Genel paylaşım tüneli başlatılıyor…", en: "Starting public share tunnel…")) {
+            let st = try await CoreBridge.shared.run(["share", "start", projectId], as: ShareStatus.self, timeoutSeconds: 30)
+            self.shareStatusByProject[projectId] = st
+            if let url = st.url {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url, forType: .string)
+                self.showToast(L10n.t("Paylaşım URL'si panoya kopyalandı", en: "Share URL copied to clipboard"))
+            }
+        }
+    }
+
+    func stopShare(for projectId: String) async {
+        await performAction(L10n.t("Paylaşım tüneli kapatılıyor…", en: "Stopping share tunnel…")) {
+            let st = try await CoreBridge.shared.run(["share", "stop", projectId], as: ShareStatus.self)
+            self.shareStatusByProject[projectId] = st
+            self.showToast(L10n.t("Paylaşım tüneli kapatıldı", en: "Share tunnel stopped"))
         }
     }
 

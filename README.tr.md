@@ -106,9 +106,14 @@ litebox migrate-docker --migrate-db true --update-env true --stop-vm true --star
 # Veya mevcut bir docker-compose.yml projesini içe aktar
 litebox import-compose ~/Projects/uygulamam
 
-# Başlat, izle, veritabanı yedekle ve durdur
+# Başlat, izle, veritabanı yedekle, snapshot al, paylaş ve durdur
 litebox up uygulamam
 litebox status
+litebox snapshot create uygulamam --label before-migration
+litebox share start uygulamam
+litebox dns install       # Şifresiz wildcard *.test DNS (/etc/resolver/test)
+litebox mcp               # Cursor / Claude Code / Antigravity için yerel MCP sunucusu
+eval "$(litebox shell-init)" # Proje bazlı otomatik CLI PHP sürüm geçişi
 litebox db-dump uygulamam --out yedek.sql
 litebox db-import uygulamam --file yedek.sql
 litebox fix-ports uygulamam

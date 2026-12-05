@@ -3,6 +3,7 @@ mod config;
 mod detect;
 mod docker_compat;
 mod docker_import;
+mod mcp;
 mod metrics;
 mod services;
 
@@ -10,8 +11,9 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use config::{
     add_or_update_project, find_project, generate_env_snippet, load_registry, load_settings,
-    normalize_domain, remove_project, save_settings, slugify, MailpitConfig, MysqlConfig,
-    PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig, RedisConfig, WorkerConfig,
+    normalize_domain, remove_project, save_settings, slugify, MailpitConfig, MeilisearchConfig,
+    MinioConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig,
+    RedisConfig, WorkerConfig,
 };
 use serde_json::json;
 use std::path::PathBuf;
@@ -95,6 +97,22 @@ struct AddArgs {
     phpmyadmin: bool,
     #[arg(long, default_value_t = 8080)]
     phpmyadmin_port: u16,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    minio: bool,
+    #[arg(long, default_value_t = 9000)]
+    minio_port: u16,
+    #[arg(long, default_value_t = 9001)]
+    minio_console_port: u16,
+    #[arg(long, default_value = "minioadmin")]
+    minio_access_key: String,
+    #[arg(long, default_value = "minioadmin")]
+    minio_secret_key: String,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    meilisearch: bool,
+    #[arg(long, default_value_t = 7700)]
+    meilisearch_port: u16,
+    #[arg(long)]
+    meilisearch_master_key: Option<String>,
     #[arg(long, default_value_t = 0)]
     auto_sleep: u32,
 }
@@ -231,6 +249,54 @@ enum Commands {
         action: String,
     },
 
+    /// Manage zero-password wildcard *.test DNS resolver (/etc/resolver/test + LaunchDaemon)
+    Dns {
+        /// Action: status, install, or uninstall
+        action: String,
+    },
+
+    /// Internal UDP DNS responder for *.test domains
+    #[command(hide = true)]
+    DnsServer {
+        #[arg(long, default_value = "127.0.0.1:15353")]
+        listen: String,
+    },
+
+    /// Manage compressed database snapshots (list, create, restore, delete)
+    Snapshot {
+        /// Action: list, create, restore, or delete
+        action: String,
+        project: String,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long)]
+        engine: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+    },
+
+    /// Share a project over a temporary public HTTPS tunnel (Cloudflare Quick Tunnel)
+    Share {
+        /// Action: status, start, or stop
+        action: String,
+        project: String,
+    },
+
+    /// Resolve the PHP binary directory for the LiteBox project containing a directory
+    WhichPhp {
+        #[arg(long)]
+        dir: Option<String>,
+    },
+
+    /// Output a shell hook (zsh/bash) that auto-switches PHP version when cd'ing into a LiteBox project
+    ShellInit {
+        #[arg(long, default_value = "zsh")]
+        shell: String,
+    },
+
+    /// Run a local stdio MCP server for AI coding agents (Cursor, Claude Code, Antigravity)
+    Mcp,
+
     /// Get or update global LiteBox security & network settings
     Settings {
         #[arg(long, action = clap::ArgAction::Set)]
@@ -327,9 +393,18 @@ fn run(cli: Cli) -> Result<()> {
                         if php.installed { &php.path } else { "missing" }
                     );
                 }
-                for item in [&report.mysql, &report.postgres, &report.redis, &report.mailpit, &report.phpmyadmin] {
+                for item in [
+                    &report.mysql,
+                    &report.postgres,
+                    &report.redis,
+                    &report.mailpit,
+                    &report.phpmyadmin,
+                    &report.minio,
+                    &report.meilisearch,
+                    &report.cloudflared,
+                ] {
                     println!(
-                        "  {:<10} : {} ({})",
+                        "  {:<12} : {} ({})",
                         item.name,
                         item.version,
                         if item.installed { &item.path } else { "missing" }
@@ -484,6 +559,14 @@ fn run(cli: Cli) -> Result<()> {
                 mailpit_ui_port,
                 phpmyadmin,
                 phpmyadmin_port,
+                minio,
+                minio_port,
+                minio_console_port,
+                minio_access_key,
+                minio_secret_key,
+                meilisearch,
+                meilisearch_port,
+                meilisearch_master_key,
                 auto_sleep,
             } = *args;
             let project_id = if id.trim().is_empty() {
@@ -569,6 +652,18 @@ fn run(cli: Cli) -> Result<()> {
                 phpmyadmin: PhpMyAdminConfig {
                     enabled: phpmyadmin,
                     port: phpmyadmin_port,
+                },
+                minio: MinioConfig {
+                    enabled: minio,
+                    port: minio_port,
+                    console_port: minio_console_port,
+                    access_key: minio_access_key,
+                    secret_key: minio_secret_key,
+                },
+                meilisearch: MeilisearchConfig {
+                    enabled: meilisearch,
+                    port: meilisearch_port,
+                    master_key: meilisearch_master_key.filter(|s| !s.trim().is_empty()),
                 },
                 workers,
             };
@@ -783,6 +878,186 @@ fn run(cli: Cli) -> Result<()> {
                 );
             }
         }
+        Commands::Dns { action } => {
+            let st = match action.as_str() {
+                "status" => services::dns_status(),
+                "install" => services::install_dns_helper()?,
+                "uninstall" => services::uninstall_dns_helper()?,
+                other => anyhow::bail!("Unknown action '{}'. Expected status, install, or uninstall.", other),
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string(&st)?);
+            } else {
+                println!(
+                    "Wildcard *.test DNS: {} ({})",
+                    if st.installed { "installed" } else { "not installed" },
+                    st.listen_addr
+                );
+            }
+        }
+        Commands::DnsServer { listen } => {
+            services::run_dns_server(&listen)?;
+        }
+        Commands::Snapshot {
+            action,
+            project,
+            label,
+            engine,
+            id,
+        } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            match action.as_str() {
+                "list" => {
+                    let list = services::list_snapshots(proj)?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string(&list)?);
+                    } else if list.is_empty() {
+                        println!("No snapshots saved for '{}'.", proj.name);
+                    } else {
+                        for s in &list {
+                            println!(
+                                "  {}  [{}]  {:.1} KB  ({})",
+                                s.id,
+                                s.engine,
+                                s.size_bytes as f64 / 1024.0,
+                                s.label
+                            );
+                        }
+                    }
+                }
+                "create" => {
+                    let info = services::create_snapshot(proj, label.as_deref(), engine.as_deref())?;
+                    if cli.json {
+                        println!("{}", serde_json::to_string(&info)?);
+                    } else {
+                        println!(
+                            "Created snapshot {} ({:.1} KB)",
+                            info.filename,
+                            info.size_bytes as f64 / 1024.0
+                        );
+                    }
+                }
+                "restore" => {
+                    let snap_id = id
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --id <snapshot_filename>"))?;
+                    services::restore_snapshot(proj, snap_id)?;
+                    if cli.json {
+                        println!("{}", json!({ "ok": true, "project": proj.id, "restored": snap_id }));
+                    } else {
+                        println!("Restored snapshot '{}' into '{}'.", snap_id, proj.name);
+                    }
+                }
+                "delete" => {
+                    let snap_id = id
+                        .as_deref()
+                        .ok_or_else(|| anyhow::anyhow!("Missing --id <snapshot_filename>"))?;
+                    services::delete_snapshot(proj, snap_id)?;
+                    if cli.json {
+                        println!("{}", json!({ "ok": true, "project": proj.id, "deleted": snap_id }));
+                    } else {
+                        println!("Deleted snapshot '{}'.", snap_id);
+                    }
+                }
+                other => anyhow::bail!("Unknown snapshot action '{}'. Expected list, create, restore, or delete.", other),
+            }
+        }
+        Commands::Share { action, project } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let st = match action.as_str() {
+                "status" => services::share_status(proj)?,
+                "start" => services::start_share(proj)?,
+                "stop" => services::stop_share(proj)?,
+                other => anyhow::bail!("Unknown share action '{}'. Expected status, start, or stop.", other),
+            };
+            if cli.json {
+                println!("{}", serde_json::to_string(&st)?);
+            } else if st.active {
+                println!(
+                    "Share tunnel active for '{}': {}",
+                    proj.name,
+                    st.url.as_deref().unwrap_or("(starting...)")
+                );
+            } else {
+                println!("Share tunnel is not active for '{}'.", proj.name);
+            }
+        }
+        Commands::WhichPhp { dir } => {
+            let target_dir = dir
+                .map(PathBuf::from)
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let canonical = target_dir.canonicalize().unwrap_or(target_dir);
+            let reg = load_registry().unwrap_or_default();
+            let matched = reg.projects.iter().find(|p| {
+                let pp = PathBuf::from(&p.path);
+                let canon_p = pp.canonicalize().unwrap_or(pp);
+                canonical == canon_p || canonical.starts_with(&canon_p)
+            });
+            let bin_dir = matched.and_then(|p| {
+                detect::resolve_php_binary(&p.php.version)
+                    .and_then(|b| b.parent().map(|d| d.to_string_lossy().to_string()))
+            });
+            if cli.json {
+                println!(
+                    "{}",
+                    json!({
+                        "project": matched.map(|p| &p.id),
+                        "php_version": matched.map(|p| &p.php.version),
+                        "bin_dir": bin_dir,
+                    })
+                );
+            } else if let Some(d) = bin_dir {
+                println!("{}", d);
+            }
+        }
+        Commands::ShellInit { shell } => {
+            let snippet = match shell.to_ascii_lowercase().as_str() {
+                "bash" => r#"# LiteBox automatic PHP version switcher for Bash
+# Add to ~/.bashrc: eval "$(litebox shell-init --shell bash)"
+_litebox_auto_php() {
+  local php_dir
+  php_dir="$(command litebox which-php --dir "$PWD" 2>/dev/null)"
+  if [ -n "${_LITEBOX_PHP_DIR:-}" ]; then
+    PATH="${PATH//${_LITEBOX_PHP_DIR}:/}"
+    unset _LITEBOX_PHP_DIR
+  fi
+  if [ -n "$php_dir" ] && [ -d "$php_dir" ]; then
+    export _LITEBOX_PHP_DIR="$php_dir"
+    export PATH="${php_dir}:${PATH}"
+  fi
+}
+PROMPT_COMMAND="_litebox_auto_php;${PROMPT_COMMAND:-}"
+"#,
+                _ => r#"# LiteBox automatic PHP version switcher for Zsh
+# Add to ~/.zshrc: eval "$(litebox shell-init)"
+_litebox_auto_php() {
+  local php_dir
+  php_dir="$(command litebox which-php --dir "$PWD" 2>/dev/null)"
+  if [[ -n "${_LITEBOX_PHP_DIR:-}" ]]; then
+    path=(${path:#${_LITEBOX_PHP_DIR}})
+    unset _LITEBOX_PHP_DIR
+  fi
+  if [[ -n "$php_dir" && -d "$php_dir" ]]; then
+    export _LITEBOX_PHP_DIR="$php_dir"
+    path=("$php_dir" $path)
+  fi
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd _litebox_auto_php
+_litebox_auto_php
+"#,
+            };
+            if cli.json {
+                println!("{}", json!({ "shell": shell, "script": snippet }));
+            } else {
+                print!("{}", snippet);
+            }
+        }
+        Commands::Mcp => {
+            mcp::run_mcp_server()?;
+        }
         Commands::Settings { allow_lan } => {
             let mut settings = load_settings();
             if let Some(val) = allow_lan {
@@ -828,6 +1103,8 @@ fn run(cli: Cli) -> Result<()> {
             let runtimes = detect::detect_all();
             let port80_installed = services::is_port80_helper_installed();
             let port80_outdated = port80_installed && services::is_port80_helper_outdated();
+            let tls_installed = services::tls_status().map(|s| s.installed).unwrap_or(false);
+            let dns_installed = services::is_dns_helper_installed();
             let docker_compat = docker_compat::docker_compat_status()?;
             let host_vm = metrics::detect_host_vm_usage();
             if cli.json {
@@ -840,8 +1117,13 @@ fn run(cli: Cli) -> Result<()> {
                         "mysql_installed": runtimes.mysql.installed,
                         "postgres_installed": runtimes.postgres.installed,
                         "redis_installed": runtimes.redis.installed,
+                        "minio_installed": runtimes.minio.installed,
+                        "meilisearch_installed": runtimes.meilisearch.installed,
+                        "cloudflared_installed": runtimes.cloudflared.installed,
                         "port80_installed": port80_installed,
                         "port80_outdated": port80_outdated,
+                        "tls_installed": tls_installed,
+                        "dns_installed": dns_installed,
                         "docker_compat_installed": docker_compat.installed,
                         "docker_compat_in_path": docker_compat.in_path,
                         "host_vm_running": host_vm.running,
@@ -854,7 +1136,10 @@ fn run(cli: Cli) -> Result<()> {
                 println!("  PHP                : {} version(s)", runtimes.php_versions.iter().filter(|v| v.installed).count());
                 println!("  MySQL / PostgreSQL : {} / {}", if runtimes.mysql.installed { "OK" } else { "missing" }, if runtimes.postgres.installed { "OK" } else { "missing" });
                 println!("  Redis / Mailpit    : {} / {}", if runtimes.redis.installed { "OK" } else { "missing" }, if runtimes.mailpit.installed { "OK" } else { "missing" });
-                println!("  Port 80 Bridge     : {}{}", if port80_installed { "installed" } else { "not installed" }, if port80_outdated { " (OUTDATED)" } else { "" });
+                println!("  MinIO / Meilisearch: {} / {}", if runtimes.minio.installed { "OK" } else { "missing" }, if runtimes.meilisearch.installed { "OK" } else { "missing" });
+                println!("  Cloudflared Tunnel : {}", if runtimes.cloudflared.installed { "OK" } else { "missing" });
+                println!("  Port 80 / 443 TLS  : {}{} / {}", if port80_installed { "installed" } else { "not installed" }, if port80_outdated { " (OUTDATED)" } else { "" }, if tls_installed { "installed" } else { "not installed" });
+                println!("  Wildcard *.test DNS: {}", if dns_installed { "installed" } else { "not installed" });
                 println!("  Docker CLI Compat  : {}", if docker_compat.installed { "enabled" } else { "disabled" });
                 if host_vm.running {
                     println!("  External VM Active : {} ({:.0} MB RAM)", host_vm.runtime_name, host_vm.rss_mb);

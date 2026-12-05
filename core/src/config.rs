@@ -169,11 +169,69 @@ impl Default for PhpMyAdminConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MinioConfig {
+    pub enabled: bool,
+    pub port: u16,
+    #[serde(default = "default_minio_console_port")]
+    pub console_port: u16,
+    #[serde(default = "default_minio_access_key")]
+    pub access_key: String,
+    #[serde(default = "default_minio_secret_key")]
+    pub secret_key: String,
+}
+
+fn default_minio_console_port() -> u16 {
+    9001
+}
+
+fn default_minio_access_key() -> String {
+    "minioadmin".to_string()
+}
+
+fn default_minio_secret_key() -> String {
+    "minioadmin".to_string()
+}
+
+impl Default for MinioConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 9000,
+            console_port: default_minio_console_port(),
+            access_key: default_minio_access_key(),
+            secret_key: default_minio_secret_key(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MeilisearchConfig {
+    pub enabled: bool,
+    pub port: u16,
+    #[serde(default)]
+    pub master_key: Option<String>,
+}
+
+impl Default for MeilisearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 7700,
+            master_key: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerConfig {
     pub name: String,
     pub command: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 fn default_true() -> bool {
@@ -209,6 +267,10 @@ pub struct ProjectConfig {
     pub mailpit: MailpitConfig,
     #[serde(default)]
     pub phpmyadmin: PhpMyAdminConfig,
+    #[serde(default)]
+    pub minio: MinioConfig,
+    #[serde(default)]
+    pub meilisearch: MeilisearchConfig,
     #[serde(default)]
     pub workers: Vec<WorkerConfig>,
 }
@@ -311,6 +373,9 @@ pub fn project_dirs_readonly(project_id: &str) -> Result<ProjectDirs> {
     let php_dir = base.join("php");
     let mailpit_dir = base.join("mailpit");
     let phpmyadmin_dir = base.join("phpmyadmin");
+    let minio_dir = base.join("minio");
+    let meilisearch_dir = base.join("meilisearch");
+    let snapshots_dir = base.join("snapshots");
     let logs_dir = base.join("logs");
     let pids_dir = base.join("pids");
 
@@ -324,6 +389,9 @@ pub fn project_dirs_readonly(project_id: &str) -> Result<ProjectDirs> {
         php_dir,
         mailpit_dir,
         phpmyadmin_dir,
+        minio_dir,
+        meilisearch_dir,
+        snapshots_dir,
         logs_dir,
         pids_dir,
     })
@@ -339,6 +407,9 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
     let php_dir = base.join("php");
     let mailpit_dir = base.join("mailpit");
     let phpmyadmin_dir = base.join("phpmyadmin");
+    let minio_dir = base.join("minio");
+    let meilisearch_dir = base.join("meilisearch");
+    let snapshots_dir = base.join("snapshots");
     let logs_dir = base.join("logs");
     let pids_dir = base.join("pids");
 
@@ -351,6 +422,9 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
         &php_dir,
         &mailpit_dir,
         &phpmyadmin_dir,
+        &minio_dir,
+        &meilisearch_dir,
+        &snapshots_dir,
         &logs_dir,
         &pids_dir,
     ] {
@@ -367,6 +441,9 @@ pub fn ensure_project_dirs(project_id: &str) -> Result<ProjectDirs> {
         php_dir,
         mailpit_dir,
         phpmyadmin_dir,
+        minio_dir,
+        meilisearch_dir,
+        snapshots_dir,
         logs_dir,
         pids_dir,
     })
@@ -383,6 +460,9 @@ pub struct ProjectDirs {
     pub php_dir: PathBuf,
     pub mailpit_dir: PathBuf,
     pub phpmyadmin_dir: PathBuf,
+    pub minio_dir: PathBuf,
+    pub meilisearch_dir: PathBuf,
+    pub snapshots_dir: PathBuf,
     pub logs_dir: PathBuf,
     pub pids_dir: PathBuf,
 }
@@ -507,6 +587,13 @@ pub fn collect_registered_ports(reg: &Registry, exclude_id: Option<&str>) -> Has
         if p.phpmyadmin.enabled {
             ports.insert(p.phpmyadmin.port);
         }
+        if p.minio.enabled {
+            ports.insert(p.minio.port);
+            ports.insert(p.minio.console_port);
+        }
+        if p.meilisearch.enabled {
+            ports.insert(p.meilisearch.port);
+        }
     }
     ports
 }
@@ -561,6 +648,22 @@ pub fn generate_env_snippet(project: &ProjectConfig) -> String {
         lines.push("MAIL_HOST=127.0.0.1".to_string());
         lines.push(format!("MAIL_PORT={}", project.mailpit.smtp_port));
     }
+    if project.minio.enabled {
+        lines.push("FILESYSTEM_DISK=s3".to_string());
+        lines.push(format!("AWS_ENDPOINT=http://127.0.0.1:{}", project.minio.port));
+        lines.push(format!("AWS_ACCESS_KEY_ID={}", project.minio.access_key));
+        lines.push(format!("AWS_SECRET_ACCESS_KEY={}", project.minio.secret_key));
+        lines.push("AWS_USE_PATH_STYLE_ENDPOINT=true".to_string());
+    }
+    if project.meilisearch.enabled {
+        lines.push("SCOUT_DRIVER=meilisearch".to_string());
+        lines.push(format!("MEILISEARCH_HOST=http://127.0.0.1:{}", project.meilisearch.port));
+        if let Some(ref key) = project.meilisearch.master_key {
+            if !key.trim().is_empty() {
+                lines.push(format!("MEILISEARCH_KEY={}", key.trim()));
+            }
+        }
+    }
     lines.join("\n")
 }
 
@@ -602,6 +705,8 @@ mod tests {
             },
             mailpit: MailpitConfig::default(),
             phpmyadmin: PhpMyAdminConfig::default(),
+            minio: MinioConfig::default(),
+            meilisearch: MeilisearchConfig::default(),
             workers: Vec::new(),
         };
         let env = generate_env_snippet(&proj);
