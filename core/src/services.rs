@@ -116,6 +116,86 @@ fn verify_started(pid: u32, log_path: &Path, wait_ms: u64, label: &str) -> Resul
     Ok(())
 }
 
+/// Detects hardcoded Linux-container absolute writable paths in standard PHP framework configs
+/// (e.g. CodeIgniter 4's `app/Config/Paths.php`: `$writableDirectory = '/var/log/writable';`)
+/// so migrated Docker/OrbStack apps don't fail with "WRITEPATH is not set correctly" on macOS.
+fn detect_absolute_php_writable_path(project_root: &Path) -> Option<PathBuf> {
+    let paths_php = project_root.join("app/Config/Paths.php");
+    let content = fs::read_to_string(paths_php).ok()?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
+            continue;
+        }
+        if !trimmed.contains("$writableDirectory") {
+            continue;
+        }
+        let Some((_, rhs)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let rhs_clean = rhs.trim().trim_end_matches(';').trim();
+        let unquoted = rhs_clean
+            .strip_prefix('\'')
+            .and_then(|s| s.strip_suffix('\''))
+            .or_else(|| rhs_clean.strip_prefix('"').and_then(|s| s.strip_suffix('"')));
+        let Some(candidate) = unquoted else {
+            continue;
+        };
+        let allowed_prefix = candidate.starts_with("/var/log/")
+            || candidate.starts_with("/var/tmp/")
+            || candidate.starts_with("/tmp/");
+        let safe_chars = candidate
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'));
+        if allowed_prefix && safe_chars && !candidate.contains("..") {
+            return Some(PathBuf::from(candidate));
+        }
+    }
+    None
+}
+
+fn ensure_php_writable_paths(project_root: &Path) {
+    let Some(target) = detect_absolute_php_writable_path(project_root) else {
+        return;
+    };
+    if target.is_dir() {
+        return;
+    }
+    let subdirs = ["cache", "logs", "session", "uploads", "debugbar"];
+    let target_str = target.to_string_lossy();
+    if target_str.starts_with("/tmp/") || target_str.starts_with("/var/tmp/") {
+        for sub in subdirs {
+            let _ = fs::create_dir_all(target.join(sub));
+        }
+        return;
+    }
+    if target_str.starts_with("/var/log/") {
+        let user = std::env::var("USER").unwrap_or_default();
+        let safe_user: String = user
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            .collect();
+        let chown_part = if safe_user.is_empty() {
+            String::new()
+        } else {
+            format!(" && chown -R {}:staff '{}'", safe_user, target_str)
+        };
+        let sh_cmd = format!(
+            "mkdir -p '{0}/cache' '{0}/logs' '{0}/session' '{0}/uploads' '{0}/debugbar'{1} && chmod -R 775 '{0}'",
+            target_str, chown_part
+        );
+        let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                &format!("do shell script \"{}\" with administrator privileges", escaped),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
 pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     let dirs = ensure_project_dirs(&project.id)?;
     let pfile = pid_file(&dirs.pids_dir, "php");
@@ -142,6 +222,7 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     let lfile = log_file(&dirs.logs_dir, "php");
 
     let root = PathBuf::from(&project.path);
+    ensure_php_writable_paths(&root);
     let docroot = if let Some(ref custom) = project.php.docroot {
         let trimmed = custom.trim();
         if trimmed.is_empty() {
@@ -184,23 +265,58 @@ require $docroot . '/index.php';
 
     // Use -d flags instead of -c so Homebrew's php.ini and all PECL extensions (redis, imagick, etc.) stay loaded!
     // PHP_CLI_SERVER_WORKERS=4 enables multi-worker concurrency so assets & AJAX requests don't block each other.
-    let addr = format!("127.0.0.1:{}", project.php.port);
-    let pid = if project.php.port < 1024 {
-        let router_arg = if use_router {
-            format!(" '{}'", router_path.display().to_string().replace('\'', "'\\''"))
-        } else {
-            String::new()
-        };
+    // For privileged ports (< 1024, e.g. port 80), we NEVER run PHP itself as root via osascript
+    // because macOS TCC blocks osascript/root from reading ~/Desktop & ~/Documents ("Operation not permitted").
+    // Instead, PHP runs as the normal user on an internal high port and `litebox proxy` forwards TCP traffic!
+    let (php_port, needs_proxy) = if project.php.port < 1024 {
+        (18000u16.saturating_add(project.php.port), true)
+    } else {
+        (project.php.port, false)
+    };
+    let addr = if needs_proxy {
+        format!("127.0.0.1:{}", php_port)
+    } else {
+        format!("0.0.0.0:{}", php_port)
+    };
+
+    let mut cmd = Command::new(&php_bin);
+    cmd.env("PHP_CLI_SERVER_WORKERS", "4")
+        .arg("-d")
+        .arg(format!("memory_limit={}", project.php.memory_limit))
+        .arg("-d")
+        .arg("display_errors=On")
+        .arg("-d")
+        .arg("log_errors=On")
+        .arg("-d")
+        .arg(format!("error_log={}", lfile.display()))
+        .arg("-d")
+        .arg("upload_max_filesize=64M")
+        .arg("-d")
+        .arg("post_max_size=64M")
+        .arg("-S")
+        .arg(&addr)
+        .arg("-t")
+        .arg(&docroot);
+    if use_router {
+        cmd.arg(&router_path);
+    }
+    cmd.current_dir(&root);
+    let pid = spawn_detached(cmd, &lfile)?;
+
+    fs::write(&pfile, pid.to_string())?;
+    touch_started_at(&dirs.pids_dir);
+    verify_started(pid, &lfile, 350, "PHP")?;
+
+    if needs_proxy {
+        let self_bin = std::env::current_exe().context("Could not locate litebox binary")?;
+        let listen_addr = format!("0.0.0.0:{}", project.php.port);
+        let proxy_log = log_file(&dirs.logs_dir, "php_proxy");
         let sh_cmd = format!(
-            "cd '{}' && (PHP_CLI_SERVER_WORKERS=4 '{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!)",
-            root.display().to_string().replace('\'', "'\\''"),
-            php_bin.display().to_string().replace('\'', "'\\''"),
-            project.php.memory_limit,
-            lfile.display().to_string().replace('\'', "'\\''"),
+            "'{}' proxy --listen '{}' --target '{}' >> '{}' 2>&1 </dev/null & echo $!",
+            self_bin.display().to_string().replace('\'', "'\\''"),
+            listen_addr,
             addr,
-            docroot.display().to_string().replace('\'', "'\\''"),
-            router_arg,
-            lfile.display().to_string().replace('\'', "'\\''"),
+            proxy_log.display().to_string().replace('\'', "'\\''"),
         );
         let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
         let osa = Command::new("/usr/bin/osascript")
@@ -209,50 +325,58 @@ require $docroot . '/index.php';
                 &format!("do shell script \"{}\" with administrator privileges", escaped),
             ])
             .output()
-            .context("Failed to request administrator privileges for privileged port")?;
+            .context("Failed to request administrator privileges for privileged port proxy")?;
         if !osa.status.success() {
+            let _ = stop_service(&project.id, "php");
             bail!(
                 "Port {} için yönetici izni alınamadı: {}",
                 project.php.port,
                 String::from_utf8_lossy(&osa.stderr)
             );
         }
-        String::from_utf8_lossy(&osa.stdout)
+        if let Some(proxy_pid) = String::from_utf8_lossy(&osa.stdout)
             .trim()
             .lines()
             .last()
             .and_then(|s| s.trim().parse::<u32>().ok())
-            .ok_or_else(|| anyhow::anyhow!("Port {} başlatıldı ancak PID okunamadı", project.php.port))?
-    } else {
-        let mut cmd = Command::new(&php_bin);
-        cmd.env("PHP_CLI_SERVER_WORKERS", "4")
-            .arg("-d")
-            .arg(format!("memory_limit={}", project.php.memory_limit))
-            .arg("-d")
-            .arg("display_errors=On")
-            .arg("-d")
-            .arg("log_errors=On")
-            .arg("-d")
-            .arg(format!("error_log={}", lfile.display()))
-            .arg("-d")
-            .arg("upload_max_filesize=64M")
-            .arg("-d")
-            .arg("post_max_size=64M")
-            .arg("-S")
-            .arg(&addr)
-            .arg("-t")
-            .arg(&docroot);
-        if use_router {
-            cmd.arg(&router_path);
+        {
+            let proxy_pfile = pid_file(&dirs.pids_dir, "php_proxy");
+            fs::write(&proxy_pfile, proxy_pid.to_string())?;
         }
-        cmd.current_dir(&root);
-        spawn_detached(cmd, &lfile)?
-    };
+    }
 
-    fs::write(&pfile, pid.to_string())?;
-    touch_started_at(&dirs.pids_dir);
-    verify_started(pid, &lfile, 350, "PHP")?;
     Ok(pid)
+}
+
+/// Lightweight zero-dependency TCP proxy used to expose unprivileged PHP servers on port < 1024
+/// without triggering macOS TCC "Operation not permitted" errors on ~/Desktop or ~/Documents.
+pub fn run_tcp_proxy(listen: &str, target: &str) -> Result<()> {
+    let listener = std::net::TcpListener::bind(listen)
+        .with_context(|| format!("Failed to bind proxy on {}", listen))?;
+    let target_owned = target.to_string();
+    for stream in listener.incoming().flatten() {
+        let tgt = target_owned.clone();
+        thread::spawn(move || {
+            let Ok(mut upstream) = std::net::TcpStream::connect(&tgt) else {
+                return;
+            };
+            let Ok(mut client_r) = stream.try_clone() else {
+                return;
+            };
+            let Ok(mut upstream_w) = upstream.try_clone() else {
+                return;
+            };
+            let mut client_w = stream;
+            let t1 = thread::spawn(move || {
+                let _ = std::io::copy(&mut client_r, &mut upstream_w);
+                let _ = upstream_w.shutdown(std::net::Shutdown::Write);
+            });
+            let _ = std::io::copy(&mut upstream, &mut client_w);
+            let _ = client_w.shutdown(std::net::Shutdown::Write);
+            let _ = t1.join();
+        });
+    }
+    Ok(())
 }
 
 pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
@@ -306,7 +430,8 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          pid-file={}\n\
          log-error={}\n\
          port={}\n\
-         bind-address=127.0.0.1\n\
+         bind-address=0.0.0.0\n\
+         sql_mode=NO_ENGINE_SUBSTITUTION\n\
          mysqlx=0\n\
          performance_schema=OFF\n\
          innodb_buffer_pool_size={}\n\
@@ -342,7 +467,9 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
     if let Some(mysql_cli) = find_mysql_client() {
         let mut sql = String::from(
             "CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY ''; \
-             GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; ",
+             GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; \
+             CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED BY ''; \
+             GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION; ",
         );
         if !db_name.is_empty() {
             sql.push_str(&format!("CREATE DATABASE IF NOT EXISTS `{}`; ", db_name));
@@ -499,7 +626,8 @@ pub fn start_redis(project: &ProjectConfig) -> Result<u32> {
     let conf_path = dirs.redis_dir.join("redis.conf");
 
     let conf_content = format!(
-        "bind 127.0.0.1\n\
+        "bind 0.0.0.0\n\
+         protected-mode no\n\
          port {}\n\
          dir {}\n\
          dbfilename dump.rdb\n\
@@ -605,7 +733,8 @@ fn ensure_phpmyadmin_installed() -> Result<PathBuf> {
 $cfg['blowfish_secret'] = 'litebox0123456789abcdef0123456789';
 $i = 1;
 $cfg['Servers'][$i]['auth_type'] = 'config';
-$cfg['Servers'][$i]['host'] = getenv('LITEBOX_PMA_HOST') ?: '127.0.0.1';
+$cfg['Servers'][$i]['host'] = getenv('LITEBOX_PMA_SOCKET') ? 'localhost' : (getenv('LITEBOX_PMA_HOST') ?: '127.0.0.1');
+$cfg['Servers'][$i]['socket'] = getenv('LITEBOX_PMA_SOCKET') ?: '';
 $cfg['Servers'][$i]['port'] = getenv('LITEBOX_PMA_PORT') ?: '3306';
 $cfg['Servers'][$i]['user'] = 'root';
 $cfg['Servers'][$i]['password'] = '';
@@ -647,6 +776,7 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
         3306
     };
 
+    let mysql_sock = dirs.mysql_dir.join("mysql.sock");
     let mut cmd = Command::new(&php_bin);
     cmd.arg("-S")
         .arg(&addr)
@@ -654,6 +784,7 @@ pub fn start_phpmyadmin(project: &ProjectConfig) -> Result<u32> {
         .arg(&pma_dir)
         .env("LITEBOX_PMA_HOST", "127.0.0.1")
         .env("LITEBOX_PMA_PORT", mysql_port.to_string())
+        .env("LITEBOX_PMA_SOCKET", if project.mysql.enabled { mysql_sock.to_string_lossy().to_string() } else { String::new() })
         .env("LITEBOX_PMA_TMP", &tmp_dir);
 
     let pid = spawn_detached(cmd, &lfile)?;
@@ -671,12 +802,14 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     };
 
     if is_pid_alive(pid) {
+        // Send SIGTERM to both the process group (for PHP_CLI_SERVER_WORKERS children) and the PID
+        let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGTERM) };
         let res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
         if res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
             let _ = Command::new("/usr/bin/osascript")
                 .args([
                     "-e",
-                    &format!("do shell script \"kill -TERM {} 2>/dev/null || true\" with administrator privileges", pid),
+                    &format!("do shell script \"kill -TERM -{} {} 2>/dev/null || true\" with administrator privileges", pid, pid),
                 ])
                 .status();
         }
@@ -687,14 +820,15 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
             thread::sleep(Duration::from_millis(100));
         }
         if is_pid_alive(pid) {
+            let _ = unsafe { libc::kill(-(pid as libc::pid_t), libc::SIGKILL) };
             let kill_res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
             if kill_res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
                 let _ = Command::new("/usr/bin/osascript")
                     .args([
                         "-e",
                         &format!(
-                            "do shell script \"kill -KILL {} 2>/dev/null || true\" with administrator privileges",
-                            pid
+                            "do shell script \"kill -KILL -{} {} 2>/dev/null || true\" with administrator privileges",
+                            pid, pid
                         ),
                     ])
                     .status();
@@ -704,6 +838,9 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
     }
 
     let _ = fs::remove_file(&pfile);
+    if service == "php" {
+        let _ = stop_service(project_id, "php_proxy");
+    }
     Ok(true)
 }
 
@@ -794,6 +931,9 @@ fn detect_framework(project_path: &str) -> Option<String> {
     }
     if root.join("artisan").is_file() {
         return Some("Laravel".to_string());
+    }
+    if root.join("app/Config/Paths.php").is_file() || root.join("spark").is_file() {
+        return Some("CodeIgniter".to_string());
     }
     if root.join("wp-config.php").is_file() || root.join("wp-login.php").is_file() {
         return Some("WordPress".to_string());
@@ -1167,4 +1307,35 @@ pub fn clear_logs(project_id: &str, service: &str) -> Result<()> {
         let _ = fs::write(log_file(&dirs.logs_dir, service), "");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_absolute_php_writable_path_ignores_comments_and_unsafe_paths() {
+        let dir = std::env::temp_dir().join(format!("litebox_ci_paths_{}", std::process::id()));
+        let cfg_dir = dir.join("app/Config");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&cfg_dir).unwrap();
+        fs::write(
+            cfg_dir.join("Paths.php"),
+            "<?php\n// public string $writableDirectory = '/var/log/ignored';\npublic string $writableDirectory = '/var/log/writable';\n",
+        )
+        .unwrap();
+
+        let detected = detect_absolute_php_writable_path(&dir);
+        assert_eq!(detected, Some(PathBuf::from("/var/log/writable")));
+
+        // Unsafe path with traversal must be rejected
+        fs::write(
+            cfg_dir.join("Paths.php"),
+            "<?php\npublic string $writableDirectory = '/var/log/../etc';\n",
+        )
+        .unwrap();
+        assert_eq!(detect_absolute_php_writable_path(&dir), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

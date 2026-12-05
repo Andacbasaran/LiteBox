@@ -201,6 +201,15 @@ enum Commands {
 
     /// Automatically resolve conflicting ports for stopped services in a project
     FixPorts { project: String },
+
+    /// Internal lightweight TCP forwarder for privileged ports (< 1024)
+    #[command(hide = true)]
+    Proxy {
+        #[arg(long)]
+        listen: String,
+        #[arg(long)]
+        target: String,
+    },
 }
 
 fn main() {
@@ -590,6 +599,9 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 println!("Updated ports for '{}'", saved.name);
             }
+        }
+        Commands::Proxy { listen, target } => {
+            services::run_tcp_proxy(&listen, &target)?;
         }
     }
     Ok(())

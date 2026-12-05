@@ -740,9 +740,45 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
     })
 }
 
+fn list_user_mysql_databases(docker: &Path, c: &DockerContainerRef) -> Vec<String> {
+    let system_dbs = ["mysql", "information_schema", "performance_schema", "sys"];
+    for mysql_bin in ["mysql", "/opt/bitnami/mysql/bin/mysql", "mariadb"] {
+        let mut cmd = Command::new(docker);
+        cmd.args(["exec", "-i", &c.id, mysql_bin, "-N", "-B", "-u", "root"]);
+        if let Some(ref pw) = c.db_password {
+            if !pw.is_empty() {
+                cmd.arg(format!("-p{}", pw));
+            }
+        }
+        cmd.args(["-e", "SHOW DATABASES;"]);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                return String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty() && !system_dbs.contains(&s.as_str()))
+                    .collect();
+            }
+        }
+    }
+    Vec::new()
+}
+
 fn dump_mysql_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -> Result<()> {
-    // Support both MySQL (`mysqldump`) and MariaDB 11+ (`mariadb-dump`)
-    for dump_bin in ["mysqldump", "mariadb-dump"] {
+    // Always query all user databases via SHOW DATABASES (excluding system schemas)
+    // because users frequently create additional databases beyond the initial MYSQL_DATABASE env var.
+    let mut target_dbs = list_user_mysql_databases(docker, c);
+    if target_dbs.is_empty() {
+        if let Some(ref db) = c.db_name {
+            target_dbs.push(db.clone());
+        }
+    }
+    if target_dbs.is_empty() {
+        bail!("{} içinde aktarılacak kullanıcı veritabanı bulunamadı", c.name);
+    }
+
+    let mut last_err = String::new();
+    for dump_bin in ["mysqldump", "/opt/bitnami/mysql/bin/mysqldump", "mariadb-dump"] {
         let mut cmd = Command::new(docker);
         cmd.args([
             "exec",
@@ -752,6 +788,7 @@ fn dump_mysql_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -
             "--single-transaction",
             "--routines",
             "--triggers",
+            "--no-tablespaces",
             "-u",
             "root",
         ]);
@@ -760,27 +797,28 @@ fn dump_mysql_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -
                 cmd.arg(format!("-p{}", pw));
             }
         }
-        if let Some(ref db) = c.db_name {
-            cmd.args(["--databases", db]);
-        } else {
-            cmd.arg("--all-databases");
-        }
+        cmd.arg("--databases").args(&target_dbs);
 
         if let Ok(out) = cmd.output() {
             if out.status.success() && !out.stdout.is_empty() {
                 fs::write(out_sql, &out.stdout)?;
                 return Ok(());
             }
-            if dump_bin == "mariadb-dump" {
-                bail!(
-                    "{} dump başarısız: {}",
-                    c.name,
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
+            let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if !err_txt.is_empty() && !err_txt.contains("executable file not found") {
+                last_err = err_txt;
             }
         }
     }
-    bail!("{} için mysqldump / mariadb-dump çalıştırılamadı", c.name)
+    bail!(
+        "{} dump başarısız: {}",
+        c.name,
+        if last_err.is_empty() {
+            "mysqldump bulunamadı veya çıktı boş".to_string()
+        } else {
+            last_err
+        }
+    )
 }
 
 fn dump_postgres_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -> Result<()> {
@@ -893,27 +931,47 @@ fn ensure_required_runtimes(chosen: &[DockerMigrationCandidate], warnings: &mut 
     }
 }
 
-/// Syncs Docker's MYSQL_USER / MYSQL_PASSWORD into LiteBox's MySQL so the app's existing credentials keep working!
+/// Syncs Docker's MYSQL_ROOT_PASSWORD and MYSQL_USER / MYSQL_PASSWORD into LiteBox's MySQL
+/// so the app's existing credentials keep working over both 127.0.0.1 and LAN IP (while keeping
+/// unix-socket `'root'@'localhost'` passwordless for phpMyAdmin & LiteBox CLI).
 fn sync_mysql_docker_user(mysql_cli: &Path, sock: &Path, c: &DockerContainerRef) {
-    let Some(ref user) = c.app_db_user else {
-        return;
-    };
-    let safe_user: String = user
-        .chars()
-        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
-        .collect();
-    if safe_user.is_empty() || safe_user.eq_ignore_ascii_case("root") {
+    let mut sql = String::new();
+    if let Some(ref root_pw) = c.db_password {
+        if !root_pw.is_empty() {
+            let pw = root_pw.replace('\'', "\\'");
+            sql.push_str(&format!(
+                "CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED BY '{}'; \
+                 ALTER USER 'root'@'%' IDENTIFIED BY '{}'; \
+                 GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION; \
+                 CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY '{}'; \
+                 ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY '{}'; \
+                 GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION; ",
+                pw, pw, pw, pw
+            ));
+        }
+    }
+    if let Some(ref user) = c.app_db_user {
+        let safe_user: String = user
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+            .collect();
+        if !safe_user.is_empty() && !safe_user.eq_ignore_ascii_case("root") {
+            let pw = c.app_db_password.as_deref().unwrap_or("").replace('\'', "\\'");
+            sql.push_str(&format!(
+                "CREATE USER IF NOT EXISTS '{}'@'%' IDENTIFIED BY '{}'; \
+                 CREATE USER IF NOT EXISTS '{}'@'127.0.0.1' IDENTIFIED BY '{}'; \
+                 CREATE USER IF NOT EXISTS '{}'@'localhost' IDENTIFIED BY '{}'; \
+                 GRANT ALL PRIVILEGES ON *.* TO '{}'@'%' WITH GRANT OPTION; \
+                 GRANT ALL PRIVILEGES ON *.* TO '{}'@'127.0.0.1' WITH GRANT OPTION; \
+                 GRANT ALL PRIVILEGES ON *.* TO '{}'@'localhost' WITH GRANT OPTION; ",
+                safe_user, pw, safe_user, pw, safe_user, pw, safe_user, safe_user, safe_user
+            ));
+        }
+    }
+    if sql.is_empty() {
         return;
     }
-    let pw = c.app_db_password.as_deref().unwrap_or("").replace('\'', "\\'");
-    let sql = format!(
-        "CREATE USER IF NOT EXISTS '{}'@'127.0.0.1' IDENTIFIED BY '{}'; \
-         CREATE USER IF NOT EXISTS '{}'@'localhost' IDENTIFIED BY '{}'; \
-         GRANT ALL PRIVILEGES ON *.* TO '{}'@'127.0.0.1' WITH GRANT OPTION; \
-         GRANT ALL PRIVILEGES ON *.* TO '{}'@'localhost' WITH GRANT OPTION; \
-         FLUSH PRIVILEGES;",
-        safe_user, pw, safe_user, pw, safe_user, safe_user
-    );
+    sql.push_str("FLUSH PRIVILEGES;");
     let _ = Command::new(mysql_cli)
         .arg(format!("--socket={}", sock.display()))
         .arg("-u")

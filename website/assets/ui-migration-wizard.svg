@@ -46,7 +46,7 @@
   <rect x="214" y="324" width="772" height="84" rx="9" fill="#18181B" stroke="#27272A"/>
   <rect x="230" y="342" width="16" height="16" rx="4" fill="#10B981"/>
   <text x="234" y="354" class="sans" font-size="11" font-weight="800" fill="#09090B">✓</text>
-  <text x="258" y="355" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">entegra-db</text>
+  <text x="258" y="355" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">analitik-db</text>
   <rect x="346" y="340" width="66" height="20" rx="10" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-opacity="0.35"/>
   <text x="356" y="353.5" class="sans" font-size="10.5" font-weight="600" fill="#60A5FA">Canlı DB</text>
   <rect x="258" y="366" width="90" height="20" rx="10" fill="#2563EB" fill-opacity="0.16"/>

@@ -2,6 +2,15 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.1] - 2026-12-05
+
+### Fixed
+- **Privileged Port (<1024) macOS TCC Fix (`litebox proxy`):** Runs PHP as the normal user on an unprivileged internal port behind a tiny built-in Rust TCP forwarder, eliminating macOS `Operation not permitted` errors on `~/Desktop` and `~/Documents`.
+- **Clean Multi-Worker Process Group Shutdown:** Sends `SIGTERM` / `SIGKILL` to the entire process group so `PHP_CLI_SERVER_WORKERS=4` worker children release ports immediately on stop/restart.
+- **Docker/OrbStack-Compatible Network Binding & MySQL Defaults:** Binds PHP, MySQL, and Redis on `0.0.0.0`, syncs `MYSQL_ROOT_PASSWORD` to `'root'@'%'` & `'root'@'127.0.0.1'` while connecting phpMyAdmin passwordlessly over the local Unix socket, and sets `sql_mode=NO_ENGINE_SUBSTITUTION` for MySQL 9.x compatibility.
+- **Full User-Database Migration:** Queries `SHOW DATABASES` (excluding `mysql`, `information_schema`, `performance_schema`, `sys`) with Bitnami & MariaDB fallbacks so all user databases migrate cleanly without overwriting MySQL 9.x system tables.
+- **Automatic Linux Container Writable-Path Compatibility:** Detects hardcoded Linux `/var/log/...` or `/tmp/...` `$writableDirectory` paths in PHP framework configs (such as CodeIgniter 4 `app/Config/Paths.php`) and provisions them automatically on macOS.
+
 ## [0.6.0] - 2026-12-05
 
 ### Added
