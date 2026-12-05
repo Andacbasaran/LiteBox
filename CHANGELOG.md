@@ -2,6 +2,16 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.7.1] - 2026-12-05
+
+### Added
+- **Global RAM Profiles (`eco` / `balanced` / `performance`):** Choose between Ultra-Low RAM (`eco`), Balanced (`balanced`, default), and Performance (`performance`) in **Settings → General → Power & Memory** or via `litebox settings --ram-profile <profile>`.
+- **Default-Enabled MCP Auto-Installer (`litebox mcp install|uninstall|status`):** Automatically registers LiteBox's zero-idle-RAM stdio MCP server in detected AI coding clients (Claude Code, Claude Desktop, Cursor, Antigravity) on first launch, with a live toggle and connected-client summary in **Settings → Network & Docker**.
+
+### Improved & Fixed
+- **Deep Service RAM Optimization:** Tuned PHP workers (`2`/`4`/`8` by profile) + OPcache memory caps (`32M`/`64M`/`128M`), disabled OPcache for phpMyAdmin, added MySQL 8/9 low-RAM tuning (`table_definition_cache`, `temptable_max_ram`, `thread_cache_size`, MariaDB-safe), capped PostgreSQL background workers, applied Go `GOMEMLIMIT`/`GOGC` limits to MinIO & Mailpit, capped Meilisearch `--max-indexing-memory`, and reduced HTTP/TLS proxy thread stack size to `256 KB`.
+- **Log Cleanup Fix:** Included `minio` and `meilisearch` in `litebox clear-logs --service all`.
+
 ## [0.7.0] - 2026-12-05
 
 ### Added
