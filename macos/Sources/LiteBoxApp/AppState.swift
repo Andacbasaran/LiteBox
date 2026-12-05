@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 
 enum SidebarSelection: Hashable {
+    case overview
     case project(String)
     case runtimes
 }
@@ -18,9 +19,10 @@ struct RamSample: Identifiable {
 final class AppState: ObservableObject {
     @Published var globalStatus: GlobalStatus = .empty
     @Published var runtimeReport: RuntimeReport?
-    @Published var selection: SidebarSelection? = .runtimes
+    @Published var selection: SidebarSelection? = .overview
     @Published var logsText: String = ""
     @Published var selectedLogService: String = "all"
+    @Published var autoRefreshLogs: Bool = false
     @Published var isBusy: Bool = false
     @Published var busyLabel: String = ""
     @Published var errorMessage: String?
@@ -63,10 +65,16 @@ final class AppState: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                let intervalNs: UInt64 = (self?.globalStatus.running_projects ?? 0) > 0
+                    ? 3_000_000_000
+                    : 6_000_000_000
+                try? await Task.sleep(nanoseconds: intervalNs)
                 guard let self else { break }
                 if !self.isBusy {
                     await self.refreshStatus()
+                    if self.autoRefreshLogs, case .project(let pid) = self.selection {
+                        await self.loadLogs(for: pid)
+                    }
                     self.tickCounter += 1
                     // Run auto-sleep check only when explicitly enabled in Settings
                     if self.autoSleepEnabled && self.tickCounter % 10 == 0 {
@@ -85,7 +93,9 @@ final class AppState: ObservableObject {
     func refreshStatus() async {
         do {
             let status = try await CoreBridge.shared.run(["status"], as: GlobalStatus.self)
-            self.globalStatus = status
+            if self.globalStatus != status {
+                self.globalStatus = status
+            }
             ramHistory.append(RamSample(
                 date: Date(),
                 litebox: status.total_ram_mb,
@@ -166,7 +176,8 @@ final class AppState: ObservableObject {
         includeStopped: Bool,
         migrateDb: Bool,
         stopVm: Bool,
-        startAfter: Bool
+        startAfter: Bool,
+        updateEnv: Bool = true
     ) async -> DockerMigrationResult? {
         var result: DockerMigrationResult?
         await performAction("Docker / OrbStack projeleri aktarılıyor…") {
@@ -175,7 +186,8 @@ final class AppState: ObservableObject {
                 "--ids", ids.joined(separator: ","),
                 "--migrate-db", migrateDb ? "true" : "false",
                 "--stop-vm", stopVm ? "true" : "false",
-                "--start-after", startAfter ? "true" : "false"
+                "--start-after", startAfter ? "true" : "false",
+                "--update-env", updateEnv ? "true" : "false"
             ]
             if includeStopped { args.append("--all") }
             let res = try await CoreBridge.shared.run(args, as: DockerMigrationResult.self)
@@ -318,6 +330,54 @@ final class AppState: ObservableObject {
             self.logsText = "Loglar temizlendi."
         } catch {
             self.errorMessage = error.localizedDescription
+        }
+    }
+
+    func fixPorts(_ projectId: String) async {
+        await performAction("Çakışan portlar çözülüyor…") {
+            _ = try await CoreBridge.shared.run(["fix-ports", projectId], as: ProjectConfig.self)
+            await self.refreshStatus()
+            self.showToast("Çakışan portlar otomatik güncellendi")
+        }
+    }
+
+    func dumpDatabase(project: ProjectStatus) {
+        let panel = NSSavePanel()
+        panel.title = "Veritabanı Yedeğini Kaydet (.sql)"
+        let dbName = project.config.mysql.enabled ? project.config.mysql.database : project.config.postgres.database
+        let stamp = ISO8601DateFormatter().string(from: Date()).prefix(10)
+        panel.nameFieldStringValue = "\(project.id)-\(dbName)-\(stamp).sql"
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                await performAction("Veritabanı yedekleniyor…") {
+                    let res = try await CoreBridge.shared.run(
+                        ["db-dump", project.id, "--out", url.path],
+                        as: DbActionResponse.self
+                    )
+                    self.showToast(res.message)
+                }
+            }
+        }
+    }
+
+    func importDatabase(project: ProjectStatus) {
+        let panel = NSOpenPanel()
+        panel.title = "İçe Aktarılacak .sql Dosyasını Seç"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            Task {
+                await performAction("SQL dosyası içe aktarılıyor…") {
+                    let res = try await CoreBridge.shared.run(
+                        ["db-import", project.id, "--file", url.path],
+                        as: DbActionResponse.self
+                    )
+                    await self.refreshStatus()
+                    self.showToast(res.message)
+                }
+            }
         }
     }
 

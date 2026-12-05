@@ -87,16 +87,41 @@ struct MenuBarView: View {
                     ForEach(status.projects) { project in
                         let running = project.running_services > 0
                         HStack(spacing: 10) {
-                            ProjectAvatar(name: project.config.name, size: 26, active: running)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(project.config.name)
-                                    .font(.callout.weight(.medium))
-                                    .lineLimit(1)
-                                Text(running ? "\(formatMB(project.total_ram_mb)) · \(project.running_services) servis" : "Uykuda")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            Button {
+                                appState.selection = .project(project.id)
+                                openWindow(id: "main")
+                                NSApp.activate(ignoringOtherApps: true)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    ProjectAvatar(name: project.config.name, size: 26, active: running)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(project.config.name)
+                                            .font(.callout.weight(.medium))
+                                            .lineLimit(1)
+                                        Text(running ? "\(formatMB(project.total_ram_mb)) · \(project.running_services) servis" : "Uykuda")
+                                            .font(.caption)
+                                            .foregroundStyle(running ? .green : .secondary)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
                             }
-                            Spacer()
+                            .buttonStyle(.plain)
+
+                            if running && project.config.php.enabled {
+                                Button {
+                                    if let url = URL(string: "http://127.0.0.1:\(project.config.php.port)") {
+                                        NSWorkspace.shared.open(url)
+                                    }
+                                } label: {
+                                    Image(systemName: "arrow.up.forward.app")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Tarayıcıda aç (:\(project.config.php.port))")
+                            }
+
                             Toggle("", isOn: Binding(
                                 get: { running },
                                 set: { on in

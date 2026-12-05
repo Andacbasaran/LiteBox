@@ -11,6 +11,7 @@ struct DockerImportSheet: View {
 
     @State private var selectedIds: Set<String> = []
     @State private var migrateDb = true
+    @State private var updateEnv = true
     @State private var stopVm = true
     @State private var startAfter = true
     @State private var isMigrating = false
@@ -110,7 +111,8 @@ struct DockerImportSheet: View {
                                 includeStopped: includeStopped,
                                 migrateDb: migrateDb,
                                 stopVm: stopVm,
-                                startAfter: startAfter
+                                startAfter: startAfter,
+                                updateEnv: updateEnv
                             )
                             isMigrating = false
                             if let res {
@@ -230,8 +232,9 @@ struct DockerImportSheet: View {
                 }
 
                 Section("Aktarım Seçenekleri") {
-                    Toggle("Canlı veritabanı verilerini aktar (mysqldump / pg_dump)", isOn: $migrateDb)
-                    Toggle("Aktarım bitince OrbStack / Docker Desktop'ı kapat", isOn: $stopVm)
+                    Toggle("Canlı veritabanı verilerini aktar (mysqldump / mariadb-dump / pg_dump)", isOn: $migrateDb)
+                    Toggle("Proje .env dosyasını otomatik güncelle (127.0.0.1 + portlar, yedek ~/.litebox altında)", isOn: $updateEnv)
+                    Toggle("Aktarım bitince OrbStack / Docker Desktop'ı kapat ve portların boşalmasını bekle", isOn: $stopVm)
                     Toggle("Aktarılan projeleri LiteBox'ta hemen başlat", isOn: $startAfter)
                 }
 
@@ -276,6 +279,10 @@ struct DockerImportSheet: View {
                 if !res.db_imported.isEmpty {
                     Label("Veritabanı aktarıldı: \(res.db_imported.joined(separator: ", "))", systemImage: "cylinder.fill")
                         .foregroundStyle(.blue)
+                }
+                if let envList = res.env_updated, !envList.isEmpty {
+                    Label(".env güncellendi (127.0.0.1 + portlar, yedek ~/.litebox altında): \(envList.joined(separator: ", "))", systemImage: "doc.text.fill")
+                        .foregroundStyle(.indigo)
                 }
             }
 

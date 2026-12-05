@@ -1,10 +1,13 @@
 use crate::config::{
-    add_or_update_project, ensure_project_dirs, find_free_port, litebox_home, slugify,
-    MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig, ProjectConfig,
-    RedisConfig,
+    add_or_update_project, collect_registered_ports, ensure_project_dirs, litebox_home,
+    load_registry, slugify, MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig,
+    PostgresConfig, ProjectConfig, RedisConfig,
 };
-use crate::detect::{detect_redis, find_mysql_client, find_postgres_bin_dir, install_formula};
-use crate::metrics::detect_host_vm_usage;
+use crate::detect::{
+    detect_mailpit, detect_mysql, detect_php_versions, detect_postgres, detect_redis,
+    find_mysql_client, find_postgres_bin_dir, install_formula,
+};
+use crate::metrics::{detect_host_vm_usage, is_port_busy};
 use crate::services::start_project;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -14,19 +17,25 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DockerContainerRef {
     pub id: String,
     pub name: String,
     pub image: String,
-    pub service_kind: String, // "php", "mysql", "postgres", "redis", "mailpit"
+    pub service_kind: String, // "php", "mysql", "postgres", "redis", "mailpit", "phpmyadmin"
     pub running: bool,
     pub host_port: Option<u16>,
     pub db_password: Option<String>,
     pub db_user: Option<String>,
     pub db_name: Option<String>,
+    #[serde(default)]
+    pub app_db_user: Option<String>,
+    #[serde(default)]
+    pub app_db_password: Option<String>,
+    #[serde(default)]
+    pub compose_service: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,6 +69,8 @@ pub struct DockerMigrationResult {
     pub ok: bool,
     pub migrated_ids: Vec<String>,
     pub db_imported: Vec<String>,
+    #[serde(default)]
+    pub env_updated: Vec<String>,
     pub stopped_vm: bool,
     pub started_ids: Vec<String>,
     pub warnings: Vec<String>,
@@ -99,7 +110,7 @@ fn parse_env_list(val: Option<&Value>) -> HashMap<String, String> {
 }
 
 fn extract_host_ports(inspect: &Value) -> Vec<(u16, u16)> {
-    // Returns Vec<(container_port, host_port)>
+    // Returns Vec<(container_port, host_port)> sorted deterministically by container_port
     let mut out = Vec::new();
     let ports_obj = inspect
         .get("NetworkSettings")
@@ -136,6 +147,7 @@ fn extract_host_ports(inspect: &Value) -> Vec<(u16, u16)> {
             }
         }
     }
+    out.sort_by_key(|&(cp, hp)| (cp, hp));
     out
 }
 
@@ -153,6 +165,17 @@ fn extract_exposed_ports(inspect: &Value) -> HashSet<u16> {
         }
     }
     set
+}
+
+fn is_config_only_dir(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "conf.d" | "nginx" | "apache" | "mysql" | "mariadb" | "postgres" | "redis" | "docker" | "logs" | "data" | "initdb.d"
+    )
 }
 
 fn extract_bind_mounts(inspect: &Value) -> Vec<PathBuf> {
@@ -173,11 +196,26 @@ fn extract_bind_mounts(inspect: &Value) -> Vec<PathBuf> {
     paths
 }
 
+fn extract_custom_network(inspect: &Value) -> Option<String> {
+    let nets = inspect
+        .get("NetworkSettings")
+        .and_then(|n| n.get("Networks"))
+        .and_then(|n| n.as_object())?;
+    for key in nets.keys() {
+        let lower = key.to_ascii_lowercase();
+        if lower != "bridge" && lower != "host" && lower != "none" && lower != "default" {
+            return Some(key.clone());
+        }
+    }
+    None
+}
+
 fn looks_like_php_dir(dir: &Path) -> bool {
     dir.join("composer.json").exists()
         || dir.join("artisan").exists()
         || dir.join("index.php").exists()
         || dir.join("public/index.php").exists()
+        || dir.join("wp-config.php").exists()
 }
 
 fn classify_container(image: &str, name: &str, exposed: &HashSet<u16>, mounts: &[PathBuf]) -> &'static str {
@@ -205,6 +243,8 @@ fn classify_container(image: &str, name: &str, exposed: &HashSet<u16>, mounts: &
     if img.contains("php")
         || img.contains("laravel")
         || img.contains("nginx")
+        || img.contains("httpd")
+        || img.contains("apache")
         || exposed.contains(&9000)
         || mounts.iter().any(|m| looks_like_php_dir(m))
     {
@@ -222,6 +262,25 @@ fn extract_php_version_from_image(image: &str) -> String {
         }
     }
     "auto".to_string()
+}
+
+/// Picks a port that doesn't collide with `reserved` without probing host sockets
+/// (because Docker/OrbStack is still holding those exact ports during `scan_docker`!).
+fn allocate_non_conflicting_port(preferred: u16, reserved: &mut HashSet<u16>) -> (u16, bool) {
+    if !reserved.contains(&preferred) {
+        reserved.insert(preferred);
+        return (preferred, false);
+    }
+    let mut candidate = if preferred < 1024 {
+        8000
+    } else {
+        preferred.saturating_add(1)
+    };
+    while reserved.contains(&candidate) && candidate < 65000 {
+        candidate = candidate.saturating_add(1);
+    }
+    reserved.insert(candidate);
+    (candidate, true)
 }
 
 pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
@@ -286,7 +345,10 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
     let inspected: Vec<Value> = serde_json::from_slice(&inspect_out.stdout)
         .context("Failed to parse docker inspect JSON")?;
 
-    // Group containers by compose project name (if present), otherwise by container name
+    // Group containers by:
+    // 1. com.docker.compose.project label
+    // 2. Shared custom Docker network (for standalone stacks without compose labels)
+    // 3. Container name as fallback
     let mut groups: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut skipped: Vec<SkippedContainer> = Vec::new();
 
@@ -311,7 +373,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             skipped.push(SkippedContainer {
                 name,
                 image,
-                reason: "LiteBox servisi değil (örn. phpMyAdmin / özel araç)".to_string(),
+                reason: "LiteBox servisi değil (özel konteyner)".to_string(),
             });
             continue;
         }
@@ -324,11 +386,28 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let group_key = compose_proj.unwrap_or_else(|| name.clone());
+        let group_key = compose_proj
+            .or_else(|| extract_custom_network(&c).map(|n| n.trim_end_matches("_default").to_string()))
+            .unwrap_or_else(|| name.clone());
         groups.entry(group_key).or_default().push(c);
     }
 
+    // Reserve ports already belonging to OTHER existing LiteBox projects (not being re-migrated)
+    let incoming_ids: HashSet<String> = groups.keys().map(|g| slugify(g)).collect();
+    let existing_reg = load_registry().unwrap_or_default();
     let mut reserved_ports: HashSet<u16> = HashSet::new();
+    for existing in &existing_reg.projects {
+        if !incoming_ids.contains(&existing.id) {
+            let ports = collect_registered_ports(
+                &crate::config::Registry {
+                    projects: vec![existing.clone()],
+                },
+                None,
+            );
+            reserved_ports.extend(ports);
+        }
+    }
+
     let mut candidates: Vec<DockerMigrationCandidate> = Vec::new();
 
     for (group_name, items) in groups {
@@ -351,6 +430,9 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
         let mut notes: Vec<String> = Vec::new();
         let mut has_live_db = false;
 
+        // Track whether an explicit host port was already found for PHP (so nginx:80 isn't overwritten by php-fpm!)
+        let mut php_explicit_port: Option<u16> = None;
+
         for c in &items {
             let cid = c
                 .get("Id")
@@ -371,6 +453,12 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let compose_service = c
+                .get("Config")
+                .and_then(|cfg| cfg.get("Labels"))
+                .and_then(|l| l.get("com.docker.compose.service"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
             let running = c
                 .get("State")
                 .and_then(|s| s.get("Running"))
@@ -382,6 +470,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             let mounts = extract_bind_mounts(c);
             let kind = classify_container(&image, &cname, &exposed, &mounts);
 
+            // Best project root detection: compose working_dir > PHP app mount > non-config mount
             if detected_path.is_none() {
                 if let Some(wd) = c
                     .get("Config")
@@ -396,7 +485,11 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                 }
             }
             if detected_path.is_none() {
-                if let Some(m) = mounts.iter().find(|m| looks_like_php_dir(m)).or_else(|| mounts.first()) {
+                if let Some(m) = mounts
+                    .iter()
+                    .find(|m| looks_like_php_dir(m))
+                    .or_else(|| mounts.iter().find(|m| !is_config_only_dir(m)))
+                {
                     detected_path = Some(m.clone());
                 }
             }
@@ -405,6 +498,8 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
             let mut db_password: Option<String> = None;
             let mut db_user: Option<String> = None;
             let mut db_name: Option<String> = None;
+            let mut app_db_user: Option<String> = None;
+            let mut app_db_password: Option<String> = None;
 
             match kind {
                 "php" => {
@@ -413,21 +508,20 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                     if ver != "auto" {
                         php.version = ver;
                     }
-                    let raw_port = ports
+                    // Only take an explicit host port if this container actually publishes one!
+                    // This prevents php-fpm (no published host port) from overwriting nginx's :80 or :8080!
+                    let container_hp = ports
                         .iter()
-                        .find(|&&(cp, _)| cp == 80 || cp == 8000 || cp == 8080)
+                        .find(|&&(cp, _)| cp == 80 || cp == 443 || cp == 8000 || cp == 8080)
                         .or_else(|| ports.first())
-                        .map(|&(_, hp)| hp)
-                        .unwrap_or(8000);
-                    if raw_port < 1024 {
-                        notes.push(format!(
-                            "Port {} korunur (başlatırken macOS yetki onayı isteyebilir)",
-                            raw_port
-                        ));
+                        .map(|&(_, hp)| hp);
+
+                    if let Some(hp) = container_hp {
+                        if php_explicit_port.is_none() {
+                            php_explicit_port = Some(hp);
+                        }
+                        host_port_selected = Some(hp);
                     }
-                    reserved_ports.insert(raw_port);
-                    php.port = raw_port;
-                    host_port_selected = Some(raw_port);
                 }
                 "mysql" => {
                     mysql.enabled = true;
@@ -440,12 +534,14 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(3306);
-                    let final_port = if reserved_ports.contains(&raw_port) {
-                        find_free_port(raw_port + 1, &reserved_ports)
-                    } else {
-                        raw_port
-                    };
-                    reserved_ports.insert(final_port);
+                    let (final_port, remapped) =
+                        allocate_non_conflicting_port(raw_port, &mut reserved_ports);
+                    if remapped {
+                        notes.push(format!(
+                            "MySQL portu çakışma nedeniyle :{} → :{} olarak ayarlandı",
+                            raw_port, final_port
+                        ));
+                    }
                     mysql.port = final_port;
                     host_port_selected = Some(final_port);
 
@@ -461,10 +557,19 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                     db_password = env
                         .get("MYSQL_ROOT_PASSWORD")
                         .or_else(|| env.get("MARIADB_ROOT_PASSWORD"))
-                        .or_else(|| env.get("MYSQL_PASSWORD"))
                         .cloned()
                         .filter(|s| !s.is_empty());
                     db_user = Some("root".to_string());
+                    app_db_user = env
+                        .get("MYSQL_USER")
+                        .or_else(|| env.get("MARIADB_USER"))
+                        .cloned()
+                        .filter(|s| !s.is_empty() && s != "root");
+                    app_db_password = env
+                        .get("MYSQL_PASSWORD")
+                        .or_else(|| env.get("MARIADB_PASSWORD"))
+                        .cloned()
+                        .filter(|s| !s.is_empty());
                 }
                 "postgres" => {
                     postgres.enabled = true;
@@ -477,12 +582,14 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(5432);
-                    let final_port = if reserved_ports.contains(&raw_port) {
-                        find_free_port(raw_port + 1, &reserved_ports)
-                    } else {
-                        raw_port
-                    };
-                    reserved_ports.insert(final_port);
+                    let (final_port, remapped) =
+                        allocate_non_conflicting_port(raw_port, &mut reserved_ports);
+                    if remapped {
+                        notes.push(format!(
+                            "PostgreSQL portu çakışma nedeniyle :{} → :{} olarak ayarlandı",
+                            raw_port, final_port
+                        ));
+                    }
                     postgres.port = final_port;
                     host_port_selected = Some(final_port);
 
@@ -496,6 +603,7 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                     } else {
                         db_user = Some("postgres".to_string());
                     }
+                    db_password = env.get("POSTGRES_PASSWORD").cloned().filter(|s| !s.is_empty());
                 }
                 "redis" => {
                     redis.enabled = true;
@@ -505,27 +613,31 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(6379);
-                    let final_port = if reserved_ports.contains(&raw_port) {
-                        find_free_port(raw_port + 1, &reserved_ports)
-                    } else {
-                        raw_port
-                    };
-                    reserved_ports.insert(final_port);
+                    let (final_port, remapped) =
+                        allocate_non_conflicting_port(raw_port, &mut reserved_ports);
+                    if remapped {
+                        notes.push(format!(
+                            "Redis portu çakışma nedeniyle :{} → :{} olarak ayarlandı",
+                            raw_port, final_port
+                        ));
+                    }
                     redis.port = final_port;
                     host_port_selected = Some(final_port);
                 }
                 "mailpit" => {
                     mailpit.enabled = true;
-                    let ui = ports
+                    let ui_pref = ports
                         .iter()
                         .find(|&&(cp, _)| cp == 8025)
                         .map(|&(_, hp)| hp)
                         .unwrap_or(8025);
-                    let smtp = ports
+                    let smtp_pref = ports
                         .iter()
                         .find(|&&(cp, _)| cp == 1025)
                         .map(|&(_, hp)| hp)
                         .unwrap_or(1025);
+                    let (ui, _) = allocate_non_conflicting_port(ui_pref, &mut reserved_ports);
+                    let (smtp, _) = allocate_non_conflicting_port(smtp_pref, &mut reserved_ports);
                     mailpit.ui_port = ui;
                     mailpit.smtp_port = smtp;
                     host_port_selected = Some(ui);
@@ -538,9 +650,16 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                         .or_else(|| ports.first())
                         .map(|&(_, hp)| hp)
                         .unwrap_or(8080);
-                    reserved_ports.insert(raw_port);
-                    phpmyadmin.port = raw_port;
-                    host_port_selected = Some(raw_port);
+                    let (final_port, remapped) =
+                        allocate_non_conflicting_port(raw_port, &mut reserved_ports);
+                    if remapped {
+                        notes.push(format!(
+                            "phpMyAdmin portu çakışma nedeniyle :{} → :{} olarak ayarlandı",
+                            raw_port, final_port
+                        ));
+                    }
+                    phpmyadmin.port = final_port;
+                    host_port_selected = Some(final_port);
                 }
                 _ => {}
             }
@@ -555,7 +674,35 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
                 db_password,
                 db_user,
                 db_name,
+                app_db_user,
+                app_db_password,
+                compose_service,
             });
+        }
+
+        // Finalize PHP port once after inspecting ALL containers in the project (nginx + php-fpm combined!)
+        if php.enabled {
+            let preferred_php = php_explicit_port.unwrap_or(8000);
+            let (final_php, remapped) =
+                allocate_non_conflicting_port(preferred_php, &mut reserved_ports);
+            php.port = final_php;
+            if remapped {
+                notes.push(format!(
+                    "Web/PHP portu çakışma nedeniyle :{} → :{} olarak ayarlandı",
+                    preferred_php, final_php
+                ));
+            } else if final_php < 1024 {
+                notes.push(format!(
+                    "Port {} birebir korunur (başlatırken macOS yönetici onayı isteyebilir)",
+                    final_php
+                ));
+            }
+            // Reflect final PHP port on the primary web container ref
+            for r in &mut refs {
+                if r.service_kind == "php" && r.host_port.is_some() {
+                    r.host_port = Some(final_php);
+                }
+            }
         }
 
         let fallback_dir = litebox_home()?.join("projects").join(&id);
@@ -594,29 +741,46 @@ pub fn scan_docker(include_stopped: bool) -> Result<DockerScanReport> {
 }
 
 fn dump_mysql_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -> Result<()> {
-    let mut cmd = Command::new(docker);
-    cmd.args(["exec", "-i", &c.id, "mysqldump", "--single-transaction", "--routines", "--triggers", "-u", "root"]);
-    if let Some(ref pw) = c.db_password {
-        if !pw.is_empty() {
-            cmd.arg(format!("-p{}", pw));
+    // Support both MySQL (`mysqldump`) and MariaDB 11+ (`mariadb-dump`)
+    for dump_bin in ["mysqldump", "mariadb-dump"] {
+        let mut cmd = Command::new(docker);
+        cmd.args([
+            "exec",
+            "-i",
+            &c.id,
+            dump_bin,
+            "--single-transaction",
+            "--routines",
+            "--triggers",
+            "-u",
+            "root",
+        ]);
+        if let Some(ref pw) = c.db_password {
+            if !pw.is_empty() {
+                cmd.arg(format!("-p{}", pw));
+            }
+        }
+        if let Some(ref db) = c.db_name {
+            cmd.args(["--databases", db]);
+        } else {
+            cmd.arg("--all-databases");
+        }
+
+        if let Ok(out) = cmd.output() {
+            if out.status.success() && !out.stdout.is_empty() {
+                fs::write(out_sql, &out.stdout)?;
+                return Ok(());
+            }
+            if dump_bin == "mariadb-dump" {
+                bail!(
+                    "{} dump başarısız: {}",
+                    c.name,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
+            }
         }
     }
-    if let Some(ref db) = c.db_name {
-        cmd.args(["--databases", db]);
-    } else {
-        cmd.arg("--all-databases");
-    }
-
-    let out = cmd.output().context("Failed to run docker exec mysqldump")?;
-    if !out.status.success() || out.stdout.is_empty() {
-        bail!(
-            "mysqldump for {} failed: {}",
-            c.name,
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    fs::write(out_sql, &out.stdout)?;
-    Ok(())
+    bail!("{} için mysqldump / mariadb-dump çalıştırılamadı", c.name)
 }
 
 fn dump_postgres_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path) -> Result<()> {
@@ -633,11 +797,27 @@ fn dump_postgres_container(docker: &Path, c: &DockerContainerRef, out_sql: &Path
         bail!(
             "pg_dump for {} failed: {}",
             c.name,
-            String::from_utf8_lossy(&out.stderr)
+            String::from_utf8_lossy(&out.stderr).trim()
         );
     }
     fs::write(out_sql, &out.stdout)?;
     Ok(())
+}
+
+/// Wait up to `timeout_secs` for all migrated ports to actually be released by Docker/OrbStack.
+fn wait_for_ports_free(ports: &[u16], timeout_secs: u64) -> Vec<u16> {
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    loop {
+        let still_busy: Vec<u16> = ports
+            .iter()
+            .copied()
+            .filter(|&p| p > 0 && is_port_busy(p))
+            .collect();
+        if still_busy.is_empty() || Instant::now() >= deadline {
+            return still_busy;
+        }
+        thread::sleep(Duration::from_millis(350));
+    }
 }
 
 pub fn stop_docker_and_orbstack() -> Result<bool> {
@@ -675,8 +855,184 @@ pub fn stop_docker_and_orbstack() -> Result<bool> {
             .status();
     }
 
-    // Give macOS a moment to release TCP ports from the VM
-    thread::sleep(Duration::from_millis(1500));
+    Ok(true)
+}
+
+/// Ensures any Homebrew runtime needed by migrated projects is installed before startup.
+fn ensure_required_runtimes(chosen: &[DockerMigrationCandidate], warnings: &mut Vec<String>) {
+    let needs_php = chosen.iter().any(|c| c.config.php.enabled || c.config.phpmyadmin.enabled);
+    let needs_mysql = chosen.iter().any(|c| c.config.mysql.enabled);
+    let needs_pg = chosen.iter().any(|c| c.config.postgres.enabled);
+    let needs_redis = chosen.iter().any(|c| c.config.redis.enabled);
+    let needs_mailpit = chosen.iter().any(|c| c.config.mailpit.enabled);
+
+    if needs_php && !detect_php_versions().iter().any(|p| p.installed) {
+        if let Err(e) = install_formula("php") {
+            warnings.push(format!("PHP otomatik kurulamadı: {}", e));
+        }
+    }
+    if needs_mysql && !detect_mysql().installed {
+        if let Err(e) = install_formula("mysql") {
+            warnings.push(format!("MySQL otomatik kurulamadı: {}", e));
+        }
+    }
+    if needs_pg && !detect_postgres().installed {
+        if let Err(e) = install_formula("postgresql@16") {
+            warnings.push(format!("PostgreSQL otomatik kurulamadı: {}", e));
+        }
+    }
+    if needs_redis && !detect_redis().installed {
+        if let Err(e) = install_formula("redis") {
+            warnings.push(format!("Redis otomatik kurulamadı: {}", e));
+        }
+    }
+    if needs_mailpit && !detect_mailpit().installed {
+        if let Err(e) = install_formula("mailpit") {
+            warnings.push(format!("Mailpit otomatik kurulamadı: {}", e));
+        }
+    }
+}
+
+/// Syncs Docker's MYSQL_USER / MYSQL_PASSWORD into LiteBox's MySQL so the app's existing credentials keep working!
+fn sync_mysql_docker_user(mysql_cli: &Path, sock: &Path, c: &DockerContainerRef) {
+    let Some(ref user) = c.app_db_user else {
+        return;
+    };
+    let safe_user: String = user
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+        .collect();
+    if safe_user.is_empty() || safe_user.eq_ignore_ascii_case("root") {
+        return;
+    }
+    let pw = c.app_db_password.as_deref().unwrap_or("").replace('\'', "\\'");
+    let sql = format!(
+        "CREATE USER IF NOT EXISTS '{}'@'127.0.0.1' IDENTIFIED BY '{}'; \
+         CREATE USER IF NOT EXISTS '{}'@'localhost' IDENTIFIED BY '{}'; \
+         GRANT ALL PRIVILEGES ON *.* TO '{}'@'127.0.0.1' WITH GRANT OPTION; \
+         GRANT ALL PRIVILEGES ON *.* TO '{}'@'localhost' WITH GRANT OPTION; \
+         FLUSH PRIVILEGES;",
+        safe_user, pw, safe_user, pw, safe_user, safe_user
+    );
+    let _ = Command::new(mysql_cli)
+        .arg(format!("--socket={}", sock.display()))
+        .arg("-u")
+        .arg("root")
+        .arg("-e")
+        .arg(&sql)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Updates a project's `.env` file so Docker container hostnames (`mysql`, `db`, `redis`, `mailpit`)
+/// point to `127.0.0.1` with the exact migrated LiteBox ports. Always writes `.env.docker.bak` first.
+pub fn rewrite_project_env_for_litebox(
+    project_path: &Path,
+    config: &ProjectConfig,
+    containers: &[DockerContainerRef],
+) -> Result<bool> {
+    let env_path = project_path.join(".env");
+    if !env_path.is_file() {
+        return Ok(false);
+    }
+    let original = fs::read_to_string(&env_path)?;
+
+    // Collect known Docker service/container hostnames that should be replaced with 127.0.0.1
+    let mut docker_hosts: HashSet<String> = [
+        "mysql",
+        "mariadb",
+        "db",
+        "database",
+        "postgres",
+        "postgresql",
+        "pgsql",
+        "redis",
+        "valkey",
+        "cache",
+        "mailpit",
+        "mailhog",
+        "mail",
+        "host.docker.internal",
+    ]
+    .into_iter()
+    .map(|s| s.to_string())
+    .collect();
+
+    for c in containers {
+        docker_hosts.insert(c.name.to_ascii_lowercase());
+        if let Some(ref svc) = c.compose_service {
+            docker_hosts.insert(svc.to_ascii_lowercase());
+        }
+    }
+
+    let mut changed = false;
+    let mut out_lines: Vec<String> = Vec::new();
+
+    for line in original.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            out_lines.push(line.to_string());
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            out_lines.push(line.to_string());
+            continue;
+        };
+        let k = key.trim();
+        let v_clean = val.trim().trim_matches('"').trim_matches('\'');
+        let v_lower = v_clean.to_ascii_lowercase();
+
+        let new_line = match k {
+            "DB_HOST" if (config.mysql.enabled || config.postgres.enabled) && docker_hosts.contains(&v_lower) => {
+                changed = true;
+                "DB_HOST=127.0.0.1".to_string()
+            }
+            "DB_PORT" if config.mysql.enabled && v_clean != config.mysql.port.to_string() => {
+                changed = true;
+                format!("DB_PORT={}", config.mysql.port)
+            }
+            "DB_PORT" if !config.mysql.enabled && config.postgres.enabled && v_clean != config.postgres.port.to_string() => {
+                changed = true;
+                format!("DB_PORT={}", config.postgres.port)
+            }
+            "REDIS_HOST" if config.redis.enabled && docker_hosts.contains(&v_lower) => {
+                changed = true;
+                "REDIS_HOST=127.0.0.1".to_string()
+            }
+            "REDIS_PORT" if config.redis.enabled && v_clean != config.redis.port.to_string() => {
+                changed = true;
+                format!("REDIS_PORT={}", config.redis.port)
+            }
+            "MAIL_HOST" if config.mailpit.enabled && docker_hosts.contains(&v_lower) => {
+                changed = true;
+                "MAIL_HOST=127.0.0.1".to_string()
+            }
+            "MAIL_PORT" if config.mailpit.enabled && v_clean != config.mailpit.smtp_port.to_string() => {
+                changed = true;
+                format!("MAIL_PORT={}", config.mailpit.smtp_port)
+            }
+            _ => line.to_string(),
+        };
+        out_lines.push(new_line);
+    }
+
+    if !changed {
+        return Ok(false);
+    }
+
+    // Save backup inside ~/.litebox/projects/<id>/env.docker.bak so we never pollute the project's git tree
+    if let Ok(dirs) = ensure_project_dirs(&config.id) {
+        let backup_path = dirs.base.join("env.docker.bak");
+        if !backup_path.exists() {
+            let _ = fs::write(&backup_path, &original);
+        }
+    }
+    let mut final_content = out_lines.join("\n");
+    if original.ends_with('\n') {
+        final_content.push('\n');
+    }
+    fs::write(&env_path, final_content)?;
     Ok(true)
 }
 
@@ -686,6 +1042,7 @@ pub fn migrate_from_docker(
     migrate_db: bool,
     stop_vm: bool,
     start_after: bool,
+    update_env: bool,
 ) -> Result<DockerMigrationResult> {
     let report = scan_docker(include_stopped)?;
     if !report.docker_available {
@@ -709,16 +1066,45 @@ pub fn migrate_from_docker(
 
     let mut warnings: Vec<String> = Vec::new();
     let mut migrated_ids: Vec<String> = Vec::new();
+    let mut env_updated: Vec<String> = Vec::new();
     let mut mysql_dumps: Vec<(String, PathBuf)> = Vec::new();
     let mut pg_dumps: Vec<(String, PathBuf)> = Vec::new();
+    let mut required_ports: Vec<u16> = Vec::new();
 
-    // 1. Register projects & dump live databases BEFORE stopping Docker/OrbStack
+    // 1. Register projects, rewrite .env (with .env.docker.bak), & dump live DBs BEFORE stopping Docker/OrbStack
     for cand in &chosen {
-        // Ensure project path exists (especially for DB/Redis-only projects)
         fs::create_dir_all(&cand.config.path)?;
         let saved = add_or_update_project(cand.config.clone())?;
         let dirs = ensure_project_dirs(&saved.id)?;
         migrated_ids.push(saved.id.clone());
+
+        if saved.php.enabled {
+            required_ports.push(saved.php.port);
+        }
+        if saved.mysql.enabled {
+            required_ports.push(saved.mysql.port);
+        }
+        if saved.postgres.enabled {
+            required_ports.push(saved.postgres.port);
+        }
+        if saved.redis.enabled {
+            required_ports.push(saved.redis.port);
+        }
+        if saved.mailpit.enabled {
+            required_ports.push(saved.mailpit.smtp_port);
+            required_ports.push(saved.mailpit.ui_port);
+        }
+        if saved.phpmyadmin.enabled {
+            required_ports.push(saved.phpmyadmin.port);
+        }
+
+        if update_env {
+            match rewrite_project_env_for_litebox(Path::new(&saved.path), &saved, &cand.containers) {
+                Ok(true) => env_updated.push(saved.id.clone()),
+                Ok(false) => {}
+                Err(e) => warnings.push(format!("{} .env güncellenemedi: {}", saved.name, e)),
+            }
+        }
 
         if migrate_db {
             for c in &cand.containers {
@@ -742,23 +1128,29 @@ pub fn migrate_from_docker(
         }
     }
 
-    // 2. Stop Docker / OrbStack if requested (frees RAM & ports!)
+    // 2. Stop Docker / OrbStack if requested and WAIT until all required ports are genuinely free!
     let stopped_vm = if stop_vm {
-        stop_docker_and_orbstack().unwrap_or(false)
+        let stopped = stop_docker_and_orbstack().unwrap_or(false);
+        let still_busy = wait_for_ports_free(&required_ports, 12);
+        if !still_busy.is_empty() {
+            warnings.push(format!(
+                "Bazı portlar hâlâ kullanımda ({:?}). Gerekirse 'Portları Otomatik Düzelt' kullanabilirsiniz.",
+                still_busy
+            ));
+        }
+        stopped
     } else {
         false
     };
 
-    // 3. Start migrated projects in LiteBox & import SQL dumps
+    // 3. Auto-install any missing Homebrew runtimes needed by the migrated projects
+    if start_after {
+        ensure_required_runtimes(&chosen, &mut warnings);
+    }
+
+    // 4. Start migrated projects in LiteBox, sync Docker DB users, & import SQL dumps
     let mut started_ids: Vec<String> = Vec::new();
     let mut db_imported: Vec<String> = Vec::new();
-
-    // Auto-install Redis via Homebrew if any migrated project needs it and it's missing
-    if start_after && chosen.iter().any(|c| c.config.redis.enabled) && !detect_redis().installed {
-        if let Err(e) = install_formula("redis") {
-            warnings.push(format!("Redis otomatik kurulamadı: {}", e));
-        }
-    }
 
     if start_after {
         for cand in &chosen {
@@ -767,23 +1159,44 @@ pub fn migrate_from_docker(
                     started_ids.push(cand.id.clone());
                     let dirs = ensure_project_dirs(&cand.id)?;
 
+                    // Sync Docker's MYSQL_USER/MYSQL_PASSWORD so existing app credentials keep working
+                    if cand.config.mysql.enabled {
+                        if let Some(mysql_cli) = find_mysql_client() {
+                            let sock = dirs.mysql_dir.join("mysql.sock");
+                            for c in &cand.containers {
+                                if c.service_kind == "mysql" {
+                                    sync_mysql_docker_user(&mysql_cli, &sock, c);
+                                }
+                            }
+                        }
+                    }
+
                     if let Some((_, sql_path)) = mysql_dumps.iter().find(|(id, _)| id == &cand.id) {
                         if let Some(mysql_cli) = find_mysql_client() {
                             let sock = dirs.mysql_dir.join("mysql.sock");
                             if let Ok(file) = fs::File::open(sql_path) {
-                                let status = Command::new(&mysql_cli)
+                                let out = Command::new(&mysql_cli)
                                     .arg(format!("--socket={}", sock.display()))
                                     .arg("-u")
                                     .arg("root")
                                     .stdin(Stdio::from(file))
-                                    .stdout(Stdio::null())
-                                    .stderr(Stdio::null())
-                                    .status();
-                                if status.map(|s| s.success()).unwrap_or(false) {
-                                    db_imported.push(format!("{}:mysql", cand.id));
-                                    let _ = fs::remove_file(sql_path);
-                                } else {
-                                    warnings.push(format!("{} MySQL dump içe aktarılamadı (dosya korundu: {})", cand.id, sql_path.display()));
+                                    .output();
+                                match out {
+                                    Ok(o) if o.status.success() => {
+                                        db_imported.push(format!("{}:mysql", cand.id));
+                                        let _ = fs::remove_file(sql_path);
+                                    }
+                                    Ok(o) => {
+                                        warnings.push(format!(
+                                            "{} MySQL dump içe aktarılamadı: {} (dosya korundu: {})",
+                                            cand.id,
+                                            String::from_utf8_lossy(&o.stderr).trim(),
+                                            sql_path.display()
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        warnings.push(format!("{} MySQL import hatası: {}", cand.id, e));
+                                    }
                                 }
                             }
                         }
@@ -792,7 +1205,7 @@ pub fn migrate_from_docker(
                     if let Some((_, sql_path)) = pg_dumps.iter().find(|(id, _)| id == &cand.id) {
                         if let Some(bin_dir) = find_postgres_bin_dir() {
                             let psql = bin_dir.join("psql");
-                            let status = Command::new(&psql)
+                            let out = Command::new(&psql)
                                 .arg("-h")
                                 .arg("127.0.0.1")
                                 .arg("-p")
@@ -803,14 +1216,22 @@ pub fn migrate_from_docker(
                                 .arg(&cand.config.postgres.database)
                                 .arg("-f")
                                 .arg(sql_path)
-                                .stdout(Stdio::null())
-                                .stderr(Stdio::null())
-                                .status();
-                            if status.map(|s| s.success()).unwrap_or(false) {
-                                db_imported.push(format!("{}:postgres", cand.id));
-                                let _ = fs::remove_file(sql_path);
-                            } else {
-                                warnings.push(format!("{} PostgreSQL dump içe aktarılamadı", cand.id));
+                                .output();
+                            match out {
+                                Ok(o) if o.status.success() => {
+                                    db_imported.push(format!("{}:postgres", cand.id));
+                                    let _ = fs::remove_file(sql_path);
+                                }
+                                Ok(o) => {
+                                    warnings.push(format!(
+                                        "{} PostgreSQL dump içe aktarılamadı: {}",
+                                        cand.id,
+                                        String::from_utf8_lossy(&o.stderr).trim()
+                                    ));
+                                }
+                                Err(e) => {
+                                    warnings.push(format!("{} PostgreSQL import hatası: {}", cand.id, e));
+                                }
                             }
                         }
                     }
@@ -826,8 +1247,81 @@ pub fn migrate_from_docker(
         ok: true,
         migrated_ids,
         db_imported,
+        env_updated,
         stopped_vm,
         started_ids,
         warnings,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_allocate_non_conflicting_port_preserves_free_and_remaps_collision() {
+        let mut reserved = HashSet::new();
+        let (p1, r1) = allocate_non_conflicting_port(80, &mut reserved);
+        assert_eq!(p1, 80);
+        assert!(!r1);
+
+        // Second project also asking for 80 should cleanly move to 8000 (not 81!)
+        let (p2, r2) = allocate_non_conflicting_port(80, &mut reserved);
+        assert_eq!(p2, 8000);
+        assert!(r2);
+
+        // Third project asking for 3306 twice
+        let (m1, mr1) = allocate_non_conflicting_port(3306, &mut reserved);
+        assert_eq!(m1, 3306);
+        assert!(!mr1);
+        let (m2, mr2) = allocate_non_conflicting_port(3306, &mut reserved);
+        assert_eq!(m2, 3307);
+        assert!(mr2);
+    }
+
+    #[test]
+    fn test_rewrite_env_replaces_docker_hosts_and_creates_backup() {
+        let dir = std::env::temp_dir().join(format!("litebox_env_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(".env"),
+            "APP_NAME=Shop\nDB_HOST=mysql\nDB_PORT=3306\nREDIS_HOST=redis\nREDIS_PORT=6379\n",
+        )
+        .unwrap();
+
+        let cfg = ProjectConfig {
+            id: "shop".to_string(),
+            name: "Shop".to_string(),
+            path: dir.to_string_lossy().to_string(),
+            auto_sleep_minutes: 0,
+            php: PhpConfig::default(),
+            mysql: MysqlConfig {
+                enabled: true,
+                port: 3307,
+                ..MysqlConfig::default()
+            },
+            postgres: PostgresConfig::default(),
+            redis: RedisConfig {
+                enabled: true,
+                port: 6380,
+                ..RedisConfig::default()
+            },
+            mailpit: MailpitConfig::default(),
+            phpmyadmin: PhpMyAdminConfig::default(),
+        };
+
+        let changed = rewrite_project_env_for_litebox(&dir, &cfg, &[]).unwrap();
+        assert!(changed);
+        // Must NOT create any extra files like .env.docker.bak or litebox.toml in the project directory
+        assert!(!dir.join(".env.docker.bak").exists());
+        assert!(!dir.join("litebox.toml").exists());
+        let updated = fs::read_to_string(dir.join(".env")).unwrap();
+        assert!(updated.contains("DB_HOST=127.0.0.1"));
+        assert!(updated.contains("DB_PORT=3307"));
+        assert!(updated.contains("REDIS_HOST=127.0.0.1"));
+        assert!(updated.contains("REDIS_PORT=6380"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

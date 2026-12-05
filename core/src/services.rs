@@ -1,13 +1,14 @@
 use crate::config::{
-    ensure_project_dirs, generate_env_snippet, litebox_home, load_registry, ProjectConfig,
+    add_or_update_project, collect_registered_ports, ensure_project_dirs, find_free_port,
+    generate_env_snippet, litebox_home, load_registry, ProjectConfig,
 };
 use crate::detect::{
     detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
-    find_postgres_bin_dir, resolve_php_binary,
+    find_mysqldump, find_postgres_bin_dir, resolve_php_binary,
 };
 use crate::metrics::{
-    detect_host_vm_usage, dir_size_mb, get_process_metrics, is_pid_alive, is_port_busy,
-    read_pid_file, HostVmUsage, ProcessMetrics,
+    dir_size_mb_cached, is_pid_alive, is_port_busy, read_pid_file, HostVmUsage, ProcessMetrics,
+    ProcessSnapshot,
 };
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ pub struct ProjectStatus {
     pub total_ram_mb: f64,
     pub running_services: usize,
     pub env_snippet: String,
+    #[serde(default)]
+    pub framework: Option<String>,
     pub services: Vec<ServiceStatus>,
 }
 
@@ -158,16 +161,29 @@ pub fn start_php(project: &ProjectConfig) -> Result<u32> {
     if use_router {
         let router_code = r#"<?php
 $uri = urldecode(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/');
-$docroot = $_SERVER['DOCUMENT_ROOT'];
-if ($uri !== '/' && is_file($docroot . $uri)) {
+$docroot = rtrim($_SERVER['DOCUMENT_ROOT'] ?? getcwd(), '/');
+$target = $docroot . $uri;
+if ($uri !== '/' && is_file($target)) {
     return false;
 }
+if ($uri !== '/' && is_dir($target)) {
+    if (is_file(rtrim($target, '/') . '/index.php')) {
+        $_SERVER['SCRIPT_FILENAME'] = rtrim($target, '/') . '/index.php';
+        require $_SERVER['SCRIPT_FILENAME'];
+        return true;
+    }
+    if (is_file(rtrim($target, '/') . '/index.html')) {
+        return false;
+    }
+}
+$_SERVER['SCRIPT_FILENAME'] = $docroot . '/index.php';
 require $docroot . '/index.php';
 "#;
         fs::write(&router_path, router_code)?;
     }
 
     // Use -d flags instead of -c so Homebrew's php.ini and all PECL extensions (redis, imagick, etc.) stay loaded!
+    // PHP_CLI_SERVER_WORKERS=4 enables multi-worker concurrency so assets & AJAX requests don't block each other.
     let addr = format!("127.0.0.1:{}", project.php.port);
     let pid = if project.php.port < 1024 {
         let router_arg = if use_router {
@@ -176,7 +192,7 @@ require $docroot . '/index.php';
             String::new()
         };
         let sh_cmd = format!(
-            "cd '{}' && ('{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!)",
+            "cd '{}' && (PHP_CLI_SERVER_WORKERS=4 '{}' -d memory_limit='{}' -d display_errors=On -d log_errors=On -d error_log='{}' -d upload_max_filesize=64M -d post_max_size=64M -S '{}' -t '{}'{} >> '{}' 2>&1 </dev/null & echo $!)",
             root.display().to_string().replace('\'', "'\\''"),
             php_bin.display().to_string().replace('\'', "'\\''"),
             project.php.memory_limit,
@@ -209,7 +225,8 @@ require $docroot . '/index.php';
             .ok_or_else(|| anyhow::anyhow!("Port {} başlatıldı ancak PID okunamadı", project.php.port))?
     } else {
         let mut cmd = Command::new(&php_bin);
-        cmd.arg("-d")
+        cmd.env("PHP_CLI_SERVER_WORKERS", "4")
+            .arg("-d")
             .arg(format!("memory_limit={}", project.php.memory_limit))
             .arg("-d")
             .arg("display_errors=On")
@@ -670,8 +687,17 @@ pub fn stop_service(project_id: &str, service: &str) -> Result<bool> {
             thread::sleep(Duration::from_millis(100));
         }
         if is_pid_alive(pid) {
-            unsafe {
-                libc::kill(pid as libc::pid_t, libc::SIGKILL);
+            let kill_res = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+            if kill_res != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) {
+                let _ = Command::new("/usr/bin/osascript")
+                    .args([
+                        "-e",
+                        &format!(
+                            "do shell script \"kill -KILL {} 2>/dev/null || true\" with administrator privileges",
+                            pid
+                        ),
+                    ])
+                    .status();
             }
             thread::sleep(Duration::from_millis(100));
         }
@@ -761,26 +787,57 @@ pub fn check_auto_sleep() -> Result<Vec<String>> {
     Ok(slept)
 }
 
+fn detect_framework(project_path: &str) -> Option<String> {
+    let root = Path::new(project_path);
+    if !root.exists() {
+        return None;
+    }
+    if root.join("artisan").is_file() {
+        return Some("Laravel".to_string());
+    }
+    if root.join("wp-config.php").is_file() || root.join("wp-login.php").is_file() {
+        return Some("WordPress".to_string());
+    }
+    if root.join("symfony.lock").is_file() || root.join("bin/console").is_file() {
+        return Some("Symfony".to_string());
+    }
+    if root.join("composer.json").is_file() {
+        return Some("PHP · Composer".to_string());
+    }
+    if root.join("package.json").is_file() {
+        return Some("Web App".to_string());
+    }
+    None
+}
+
 pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
+    let snap = ProcessSnapshot::capture();
+    project_status_with_snapshot(project, &snap)
+}
+
+pub fn project_status_with_snapshot(
+    project: &ProjectConfig,
+    snap: &ProcessSnapshot,
+) -> Result<ProjectStatus> {
     let dirs = ensure_project_dirs(&project.id)?;
 
     let php_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "php"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
     let mysql_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mysql"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
     let pg_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "postgres"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
     let redis_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "redis"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
     let mailpit_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "mailpit"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
     let pma_metrics = read_pid_file(&pid_file(&dirs.pids_dir, "phpmyadmin"))
-        .map(get_process_metrics)
+        .map(|pid| snap.metrics_for(pid))
         .unwrap_or_default();
 
     let services = vec![
@@ -853,7 +910,7 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
     let total_ram_mb: f64 =
         (services.iter().map(|s| s.metrics.rss_mb).sum::<f64>() * 10.0).round() / 10.0;
     let running_services = services.iter().filter(|s| s.metrics.running).count();
-    let disk_mb = dir_size_mb(&dirs.base);
+    let disk_mb = dir_size_mb_cached(&dirs.base, 30);
 
     Ok(ProjectStatus {
         config: project.clone(),
@@ -862,29 +919,227 @@ pub fn project_status(project: &ProjectConfig) -> Result<ProjectStatus> {
         total_ram_mb,
         running_services,
         env_snippet: generate_env_snippet(project),
+        framework: detect_framework(&project.path),
         services,
     })
 }
 
 pub fn global_status() -> Result<GlobalStatus> {
     let reg = load_registry()?;
-    let mut projects = Vec::new();
+    let snap = ProcessSnapshot::capture();
+    let mut projects = Vec::with_capacity(reg.projects.len());
     for p in &reg.projects {
-        projects.push(project_status(p)?);
+        projects.push(project_status_with_snapshot(p, &snap)?);
     }
     let total_ram_mb =
         (projects.iter().map(|p| p.total_ram_mb).sum::<f64>() * 10.0).round() / 10.0;
     let total_disk_mb = (projects.iter().map(|p| p.disk_mb).sum::<f64>() * 10.0).round() / 10.0;
     let running_projects = projects.iter().filter(|p| p.running_services > 0).count();
-    let host_vm = detect_host_vm_usage();
 
     Ok(GlobalStatus {
         total_ram_mb,
         total_disk_mb,
         running_projects,
-        host_vm,
+        host_vm: snap.host_vm,
         projects,
     })
+}
+
+pub fn db_dump(project: &ProjectConfig, out_path: &Path) -> Result<String> {
+    if project.mysql.enabled {
+        let mysqldump = find_mysqldump()
+            .ok_or_else(|| anyhow::anyhow!("mysqldump bulunamadı (Homebrew MySQL gerekli)."))?;
+        let dirs = ensure_project_dirs(&project.id)?;
+        let sock = dirs.mysql_dir.join("mysql.sock");
+        let mut cmd = Command::new(mysqldump);
+        if sock.exists() {
+            cmd.arg(format!("--socket={}", sock.display()));
+        } else {
+            cmd.args(["-h", "127.0.0.1", "-P", &project.mysql.port.to_string()]);
+        }
+        cmd.args([
+            "-u",
+            "root",
+            "--single-transaction",
+            "--quick",
+            &project.mysql.database,
+        ]);
+        let output = cmd.output().context("mysqldump çalıştırılamadı")?;
+        if !output.status.success() {
+            bail!(
+                "MySQL yedeği alınamadı (servisin çalıştığından emin olun): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::write(out_path, &output.stdout)
+            .with_context(|| format!("SQL dosyası yazılamadı: {}", out_path.display()))?;
+        return Ok(format!(
+            "MySQL '{}' veritabanı yedeklendi ({:.1} KB)",
+            project.mysql.database,
+            output.stdout.len() as f64 / 1024.0
+        ));
+    }
+
+    if project.postgres.enabled {
+        let bin_dir = find_postgres_bin_dir()
+            .ok_or_else(|| anyhow::anyhow!("pg_dump bulunamadı (Homebrew PostgreSQL gerekli)."))?;
+        let pg_dump = bin_dir.join("pg_dump");
+        let output = Command::new(pg_dump)
+            .args([
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &project.postgres.port.to_string(),
+                "-U",
+                &project.postgres.user,
+                &project.postgres.database,
+            ])
+            .output()
+            .context("pg_dump çalıştırılamadı")?;
+        if !output.status.success() {
+            bail!(
+                "PostgreSQL yedeği alınamadı (servisin çalıştığından emin olun): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::write(out_path, &output.stdout)
+            .with_context(|| format!("SQL dosyası yazılamadı: {}", out_path.display()))?;
+        return Ok(format!(
+            "PostgreSQL '{}' veritabanı yedeklendi ({:.1} KB)",
+            project.postgres.database,
+            output.stdout.len() as f64 / 1024.0
+        ));
+    }
+
+    bail!("Bu projede etkin MySQL veya PostgreSQL veritabanı bulunamadı.");
+}
+
+pub fn db_import(project: &ProjectConfig, sql_path: &Path) -> Result<String> {
+    if !sql_path.is_file() {
+        bail!("SQL dosyası bulunamadı: {}", sql_path.display());
+    }
+    let file = fs::File::open(sql_path)
+        .with_context(|| format!("SQL dosyası açılamadı: {}", sql_path.display()))?;
+
+    if project.mysql.enabled {
+        let mysql = find_mysql_client()
+            .ok_or_else(|| anyhow::anyhow!("mysql istemcisi bulunamadı (Homebrew MySQL gerekli)."))?;
+        let dirs = ensure_project_dirs(&project.id)?;
+        let sock = dirs.mysql_dir.join("mysql.sock");
+        let mut cmd = Command::new(mysql);
+        if sock.exists() {
+            cmd.arg(format!("--socket={}", sock.display()));
+        } else {
+            cmd.args(["-h", "127.0.0.1", "-P", &project.mysql.port.to_string()]);
+        }
+        cmd.args(["-u", "root", &project.mysql.database])
+            .stdin(Stdio::from(file));
+        let output = cmd.output().context("mysql import çalıştırılamadı")?;
+        if !output.status.success() {
+            bail!(
+                "MySQL içe aktarma başarısız (servisin çalıştığından emin olun): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return Ok(format!(
+            "'{}' MySQL '{}' veritabanına aktarıldı",
+            sql_path.file_name().and_then(|s| s.to_str()).unwrap_or("dump.sql"),
+            project.mysql.database
+        ));
+    }
+
+    if project.postgres.enabled {
+        let bin_dir = find_postgres_bin_dir()
+            .ok_or_else(|| anyhow::anyhow!("psql bulunamadı (Homebrew PostgreSQL gerekli)."))?;
+        let psql = bin_dir.join("psql");
+        let output = Command::new(psql)
+            .args([
+                "-h",
+                "127.0.0.1",
+                "-p",
+                &project.postgres.port.to_string(),
+                "-U",
+                &project.postgres.user,
+                "-d",
+                &project.postgres.database,
+                "-f",
+                &sql_path.to_string_lossy(),
+            ])
+            .output()
+            .context("psql import çalıştırılamadı")?;
+        if !output.status.success() {
+            bail!(
+                "PostgreSQL içe aktarma başarısız (servisin çalıştığından emin olun): {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        return Ok(format!(
+            "'{}' PostgreSQL '{}' veritabanına aktarıldı",
+            sql_path.file_name().and_then(|s| s.to_str()).unwrap_or("dump.sql"),
+            project.postgres.database
+        ));
+    }
+
+    bail!("Bu projede etkin MySQL veya PostgreSQL veritabanı bulunamadı.");
+}
+
+pub fn auto_fix_ports(project: &ProjectConfig) -> Result<ProjectConfig> {
+    let reg = load_registry()?;
+    let mut reserved = collect_registered_ports(&reg, Some(&project.id));
+    let mut updated = project.clone();
+    let status = project_status(project)?;
+
+    let is_running = |name: &str| {
+        status
+            .services
+            .iter()
+            .find(|s| s.name == name)
+            .map(|s| s.metrics.running)
+            .unwrap_or(false)
+    };
+
+    if updated.php.enabled && !is_running("php") {
+        if reserved.contains(&updated.php.port) || is_port_busy(updated.php.port) {
+            updated.php.port = find_free_port(updated.php.port.max(8000), &reserved);
+        }
+        reserved.insert(updated.php.port);
+    }
+    if updated.mysql.enabled && !is_running("mysql") {
+        if reserved.contains(&updated.mysql.port) || is_port_busy(updated.mysql.port) {
+            updated.mysql.port = find_free_port(updated.mysql.port.max(3306), &reserved);
+        }
+        reserved.insert(updated.mysql.port);
+    }
+    if updated.postgres.enabled && !is_running("postgres") {
+        if reserved.contains(&updated.postgres.port) || is_port_busy(updated.postgres.port) {
+            updated.postgres.port = find_free_port(updated.postgres.port.max(5432), &reserved);
+        }
+        reserved.insert(updated.postgres.port);
+    }
+    if updated.redis.enabled && !is_running("redis") {
+        if reserved.contains(&updated.redis.port) || is_port_busy(updated.redis.port) {
+            updated.redis.port = find_free_port(updated.redis.port.max(6379), &reserved);
+        }
+        reserved.insert(updated.redis.port);
+    }
+    if updated.mailpit.enabled && !is_running("mailpit") {
+        if reserved.contains(&updated.mailpit.smtp_port) || is_port_busy(updated.mailpit.smtp_port) {
+            updated.mailpit.smtp_port = find_free_port(updated.mailpit.smtp_port.max(1025), &reserved);
+        }
+        reserved.insert(updated.mailpit.smtp_port);
+        if reserved.contains(&updated.mailpit.ui_port) || is_port_busy(updated.mailpit.ui_port) {
+            updated.mailpit.ui_port = find_free_port(updated.mailpit.ui_port.max(8025), &reserved);
+        }
+        reserved.insert(updated.mailpit.ui_port);
+    }
+    if updated.phpmyadmin.enabled && !is_running("phpmyadmin") {
+        if reserved.contains(&updated.phpmyadmin.port) || is_port_busy(updated.phpmyadmin.port) {
+            updated.phpmyadmin.port = find_free_port(updated.phpmyadmin.port.max(8080), &reserved);
+        }
+        reserved.insert(updated.phpmyadmin.port);
+    }
+
+    add_or_update_project(updated)
 }
 
 pub fn read_logs(project_id: &str, service: &str, lines: usize) -> Result<String> {

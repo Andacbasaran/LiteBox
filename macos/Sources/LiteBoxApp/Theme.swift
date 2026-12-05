@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Service styling (SF Symbols + system tints)
+// MARK: - Service styling (SF Symbols + crisp flat system tints)
 
 struct ServiceStyle {
     let title: String
@@ -28,22 +28,25 @@ struct ServiceStyle {
     }
 }
 
-/// System Settings–style rounded icon tile.
+/// Modern flat icon tile — clean subtle tint surface with crisp hairline border.
 struct IconTile: View {
     let symbol: String
     let tint: Color
     var size: CGFloat = 28
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-            .fill(tint.gradient)
+        RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+            .fill(tint.opacity(0.14))
             .frame(width: size, height: size)
             .overlay(
                 Image(systemName: symbol)
-                    .font(.system(size: size * 0.46, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .font(.system(size: size * 0.44, weight: .semibold))
+                    .foregroundStyle(tint)
             )
-            .shadow(color: .black.opacity(0.12), radius: 0.5, y: 0.5)
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                    .strokeBorder(tint.opacity(0.22), lineWidth: 0.75)
+            )
     }
 }
 
@@ -58,19 +61,23 @@ struct ProjectAvatar: View {
         let idx = name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % Self.palette.count
         let tint = Self.palette[idx]
         ZStack(alignment: .bottomTrailing) {
-            RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
-                .fill(tint.gradient)
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(tint.opacity(0.16))
                 .frame(width: size, height: size)
                 .overlay(
                     Text(String(name.prefix(1)).uppercased())
-                        .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .font(.system(size: size * 0.48, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                        .strokeBorder(tint.opacity(0.25), lineWidth: 0.75)
                 )
             Circle()
-                .fill(active ? Color.green : Color(nsColor: .systemGray))
-                .frame(width: size * 0.36, height: size * 0.36)
+                .fill(active ? Color.green : Color(nsColor: .tertiaryLabelColor))
+                .frame(width: size * 0.34, height: size * 0.34)
                 .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-                .offset(x: size * 0.12, y: size * 0.12)
+                .offset(x: size * 0.1, y: size * 0.1)
         }
     }
 }
@@ -86,12 +93,67 @@ struct StatusPill: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(color.opacity(0.13), in: Capsule())
+        .background(color.opacity(0.12), in: Capsule())
+        .overlay(Capsule().strokeBorder(color.opacity(0.22), lineWidth: 0.5))
         .foregroundStyle(color)
     }
 }
 
-/// Floating HUD-style notification (like macOS volume/brightness HUD).
+struct FrameworkBadge: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Color.accentColor.opacity(0.12), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 0.5))
+            .foregroundStyle(Color.accentColor)
+    }
+}
+
+/// Crisp flat metric card for Overview and ProjectDetail headers.
+struct FlatMetricCard: View {
+    let title: String
+    let value: String
+    let caption: String
+    let symbol: String
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            Text(value)
+                .font(.system(.title2, design: .rounded).weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(caption)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+        )
+    }
+}
+
+/// Flat floating HUD notification.
 struct HUDToast: View {
     let text: String
     let symbol: String
@@ -107,10 +169,10 @@ struct HUDToast: View {
             Text(text).font(.callout.weight(.medium))
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.separator.opacity(0.6), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+        .padding(.vertical, 9)
+        .background(Color(nsColor: .windowBackgroundColor), in: Capsule())
+        .overlay(Capsule().strokeBorder(.separator, lineWidth: 1))
+        .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
     }
 }
 

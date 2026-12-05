@@ -6,7 +6,7 @@ mod metrics;
 mod services;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 use config::{
     add_or_update_project, find_project, generate_env_snippet, load_registry, remove_project,
     slugify, MailpitConfig, MysqlConfig, PhpConfig, PhpMyAdminConfig, PostgresConfig,
@@ -28,6 +28,62 @@ struct Cli {
 
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Args)]
+struct AddArgs {
+    #[arg(long)]
+    name: String,
+    #[arg(long)]
+    path: String,
+    #[arg(long, default_value = "")]
+    id: String,
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    php: bool,
+    #[arg(long, default_value = "auto")]
+    php_version: String,
+    #[arg(long, default_value_t = 8000)]
+    php_port: u16,
+    #[arg(long, default_value = "128M")]
+    php_memory: String,
+    #[arg(long)]
+    docroot: Option<String>,
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    mysql: bool,
+    #[arg(long, default_value_t = 3306)]
+    mysql_port: u16,
+    #[arg(long, default_value = "64M")]
+    mysql_buffer_pool: String,
+    #[arg(long, default_value = "app")]
+    mysql_db: String,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    postgres: bool,
+    #[arg(long, default_value_t = 5432)]
+    postgres_port: u16,
+    #[arg(long, default_value = "32MB")]
+    postgres_shared_buffers: String,
+    #[arg(long, default_value = "app")]
+    postgres_db: String,
+    #[arg(long, default_value = "postgres")]
+    postgres_user: String,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    redis: bool,
+    #[arg(long, default_value_t = 6379)]
+    redis_port: u16,
+    #[arg(long, default_value = "32mb")]
+    redis_maxmemory: String,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    mailpit: bool,
+    #[arg(long, default_value_t = 1025)]
+    mailpit_smtp_port: u16,
+    #[arg(long, default_value_t = 8025)]
+    mailpit_ui_port: u16,
+    #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
+    phpmyadmin: bool,
+    #[arg(long, default_value_t = 8080)]
+    phpmyadmin_port: u16,
+    #[arg(long, default_value_t = 0)]
+    auto_sleep: u32,
 }
 
 #[derive(Subcommand)]
@@ -69,63 +125,12 @@ enum Commands {
         stop_vm: bool,
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         start_after: bool,
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+        update_env: bool,
     },
 
     /// Register or update a project
-    Add {
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        path: String,
-        #[arg(long, default_value = "")]
-        id: String,
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-        php: bool,
-        #[arg(long, default_value = "auto")]
-        php_version: String,
-        #[arg(long, default_value_t = 8000)]
-        php_port: u16,
-        #[arg(long, default_value = "128M")]
-        php_memory: String,
-        #[arg(long)]
-        docroot: Option<String>,
-        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
-        mysql: bool,
-        #[arg(long, default_value_t = 3306)]
-        mysql_port: u16,
-        #[arg(long, default_value = "64M")]
-        mysql_buffer_pool: String,
-        #[arg(long, default_value = "app")]
-        mysql_db: String,
-        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-        postgres: bool,
-        #[arg(long, default_value_t = 5432)]
-        postgres_port: u16,
-        #[arg(long, default_value = "32MB")]
-        postgres_shared_buffers: String,
-        #[arg(long, default_value = "app")]
-        postgres_db: String,
-        #[arg(long, default_value = "postgres")]
-        postgres_user: String,
-        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-        redis: bool,
-        #[arg(long, default_value_t = 6379)]
-        redis_port: u16,
-        #[arg(long, default_value = "32mb")]
-        redis_maxmemory: String,
-        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-        mailpit: bool,
-        #[arg(long, default_value_t = 1025)]
-        mailpit_smtp_port: u16,
-        #[arg(long, default_value_t = 8025)]
-        mailpit_ui_port: u16,
-        #[arg(long, default_value_t = false, action = clap::ArgAction::Set)]
-        phpmyadmin: bool,
-        #[arg(long, default_value_t = 8080)]
-        phpmyadmin_port: u16,
-        #[arg(long, default_value_t = 0)]
-        auto_sleep: u32,
-    },
+    Add(Box<AddArgs>),
 
     /// Remove a project from LiteBox
     Remove {
@@ -179,6 +184,23 @@ enum Commands {
         #[arg(long, default_value = "all")]
         service: String,
     },
+
+    /// Export project database (MySQL or PostgreSQL) to a .sql file
+    DbDump {
+        project: String,
+        #[arg(long)]
+        out: String,
+    },
+
+    /// Import a .sql file into the project's database (MySQL or PostgreSQL)
+    DbImport {
+        project: String,
+        #[arg(long)]
+        file: String,
+    },
+
+    /// Automatically resolve conflicting ports for stopped services in a project
+    FixPorts { project: String },
 }
 
 fn main() {
@@ -273,13 +295,21 @@ fn run(cli: Cli) -> Result<()> {
             migrate_db,
             stop_vm,
             start_after,
+            update_env,
         } => {
             let selected: Vec<String> = ids
                 .split(',')
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .collect();
-            let res = docker_import::migrate_from_docker(&selected, all, migrate_db, stop_vm, start_after)?;
+            let res = docker_import::migrate_from_docker(
+                &selected,
+                all,
+                migrate_db,
+                stop_vm,
+                start_after,
+                update_env,
+            )?;
             if cli.json {
                 println!("{}", serde_json::to_string(&res)?);
             } else {
@@ -329,34 +359,35 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Commands::Add {
-            name,
-            path,
-            id,
-            php,
-            php_version,
-            php_port,
-            php_memory,
-            docroot,
-            mysql,
-            mysql_port,
-            mysql_buffer_pool,
-            mysql_db,
-            postgres,
-            postgres_port,
-            postgres_shared_buffers,
-            postgres_db,
-            postgres_user,
-            redis,
-            redis_port,
-            redis_maxmemory,
-            mailpit,
-            mailpit_smtp_port,
-            mailpit_ui_port,
-            phpmyadmin,
-            phpmyadmin_port,
-            auto_sleep,
-        } => {
+        Commands::Add(args) => {
+            let AddArgs {
+                name,
+                path,
+                id,
+                php,
+                php_version,
+                php_port,
+                php_memory,
+                docroot,
+                mysql,
+                mysql_port,
+                mysql_buffer_pool,
+                mysql_db,
+                postgres,
+                postgres_port,
+                postgres_shared_buffers,
+                postgres_db,
+                postgres_user,
+                redis,
+                redis_port,
+                redis_maxmemory,
+                mailpit,
+                mailpit_smtp_port,
+                mailpit_ui_port,
+                phpmyadmin,
+                phpmyadmin_port,
+                auto_sleep,
+            } = *args;
             let project_id = if id.trim().is_empty() {
                 slugify(&name)
             } else {
@@ -528,6 +559,36 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", json!({ "ok": true }));
             } else {
                 println!("Cleared logs for '{}'", proj.name);
+            }
+        }
+        Commands::DbDump { project, out } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let msg = services::db_dump(proj, &PathBuf::from(&out))?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "message": msg, "out": out }));
+            } else {
+                println!("{}", msg);
+            }
+        }
+        Commands::DbImport { project, file } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let msg = services::db_import(proj, &PathBuf::from(&file))?;
+            if cli.json {
+                println!("{}", json!({ "ok": true, "message": msg, "file": file }));
+            } else {
+                println!("{}", msg);
+            }
+        }
+        Commands::FixPorts { project } => {
+            let reg = load_registry()?;
+            let proj = find_project(&reg, &project)?;
+            let saved = services::auto_fix_ports(proj)?;
+            if cli.json {
+                println!("{}", serde_json::to_string(&saved)?);
+            } else {
+                println!("Updated ports for '{}'", saved.name);
             }
         }
     }

@@ -288,12 +288,12 @@ pub fn save_registry(reg: &Registry) -> Result<()> {
 }
 
 pub fn write_project_toml(project: &ProjectConfig) -> Result<()> {
-    let project_path = Path::new(&project.path);
-    if project_path.exists() && project_path.is_dir() {
-        let toml_path = project_path.join("litebox.toml");
-        let content = toml::to_string_pretty(project)?;
-        let _ = fs::write(toml_path, content);
-    }
+    // Keep user's project directory 100% clean (no untracked files in git).
+    // Store the human-readable TOML copy inside ~/.litebox/projects/<id>/config.toml.
+    let data_dir = project_data_dir(&project.id)?;
+    let toml_path = data_dir.join("config.toml");
+    let content = toml::to_string_pretty(project)?;
+    let _ = fs::write(toml_path, content);
     Ok(())
 }
 
@@ -415,4 +415,51 @@ pub fn generate_env_snippet(project: &ProjectConfig) -> String {
         lines.push(format!("MAIL_PORT={}", project.mailpit.smtp_port));
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_slugify_handles_unicode_and_spaces() {
+        assert_eq!(slugify("E-Ticaret API v2"), "e-ticaret-api-v2");
+        assert_eq!(slugify("   ---My__App!  "), "my-app");
+        assert_eq!(slugify("!!!"), "project");
+    }
+
+    #[test]
+    fn test_generate_env_snippet_mysql_and_redis() {
+        let proj = ProjectConfig {
+            id: "shop".to_string(),
+            name: "Shop".to_string(),
+            path: "/tmp".to_string(),
+            auto_sleep_minutes: 0,
+            php: PhpConfig {
+                enabled: true,
+                port: 8081,
+                ..PhpConfig::default()
+            },
+            mysql: MysqlConfig {
+                enabled: true,
+                port: 3307,
+                database: "shop_db".to_string(),
+                ..MysqlConfig::default()
+            },
+            postgres: PostgresConfig::default(),
+            redis: RedisConfig {
+                enabled: true,
+                port: 6380,
+                ..RedisConfig::default()
+            },
+            mailpit: MailpitConfig::default(),
+            phpmyadmin: PhpMyAdminConfig::default(),
+        };
+        let env = generate_env_snippet(&proj);
+        assert!(env.contains("APP_URL=http://127.0.0.1:8081"));
+        assert!(env.contains("DB_CONNECTION=mysql"));
+        assert!(env.contains("DB_PORT=3307"));
+        assert!(env.contains("DB_DATABASE=shop_db"));
+        assert!(env.contains("REDIS_PORT=6380"));
+    }
 }

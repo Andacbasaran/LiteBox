@@ -1,9 +1,12 @@
 import INDEX_HTML from "./index.html";
 import FAVICON_SVG from "./favicon.svg";
+import UI_DASHBOARD_SVG from "./assets/ui-dashboard.svg";
+import UI_MIGRATION_SVG from "./assets/ui-migration-wizard.svg";
+import MIGRATION_ARCH_SVG from "./assets/migration-architecture.svg";
 
 const SITE_ORIGIN = "https://litebox.andacbasaran.com";
 const GITHUB_REPO = "Andacbasaran/LiteBox";
-const APP_VERSION = "0.5.4";
+const APP_VERSION = "0.6.0";
 const RELEASES_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
 
 let cachedAssets = null;
@@ -85,6 +88,21 @@ export default {
 
     if (path === "/favicon.svg" || path === "/favicon.ico") {
       return new Response(FAVICON_SVG, {
+        status: 200,
+        headers: withSecurityHeaders({
+          "Content-Type": "image/svg+xml; charset=utf-8",
+          "Cache-Control": "public, max-age=86400",
+        }),
+      });
+    }
+
+    const svgAssets = {
+      "/assets/ui-dashboard.svg": UI_DASHBOARD_SVG,
+      "/assets/ui-migration-wizard.svg": UI_MIGRATION_SVG,
+      "/assets/migration-architecture.svg": MIGRATION_ARCH_SVG,
+    };
+    if (svgAssets[path]) {
+      return new Response(svgAssets[path], {
         status: 200,
         headers: withSecurityHeaders({
           "Content-Type": "image/svg+xml; charset=utf-8",

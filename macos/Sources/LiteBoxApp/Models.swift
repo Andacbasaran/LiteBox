@@ -89,10 +89,11 @@ struct ProjectStatus: Codable, Sendable, Identifiable, Hashable {
     var total_ram_mb: Double
     var running_services: Int
     var env_snippet: String
+    var framework: String?
     var services: [ServiceStatus]
 }
 
-struct GlobalStatus: Codable, Sendable {
+struct GlobalStatus: Codable, Sendable, Equatable {
     var total_ram_mb: Double
     var total_disk_mb: Double
     var running_projects: Int
@@ -131,6 +132,11 @@ struct RuntimeReport: Codable, Sendable {
 struct LogsResponse: Codable, Sendable {
     var ok: Bool
     var logs: String
+}
+
+struct DbActionResponse: Codable, Sendable {
+    var ok: Bool
+    var message: String
 }
 
 struct ErrorEnvelope: Codable, Sendable {
@@ -176,6 +182,7 @@ struct DockerMigrationResult: Codable, Sendable {
     var ok: Bool
     var migrated_ids: [String]
     var db_imported: [String]
+    var env_updated: [String]?
     var stopped_vm: Bool
     var started_ids: [String]
     var warnings: [String]

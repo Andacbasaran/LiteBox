@@ -197,7 +197,20 @@ pub fn find_mysql_client() -> Option<PathBuf> {
         prefix.join("bin/mysql"),
         prefix.join("opt/mysql/bin/mysql"),
         prefix.join("opt/mysql@8.4/bin/mysql"),
+        prefix.join("opt/mysql@8.0/bin/mysql"),
         prefix.join("opt/mariadb/bin/mariadb"),
+    ];
+    candidates.into_iter().find(|p| p.exists())
+}
+
+pub fn find_mysqldump() -> Option<PathBuf> {
+    let prefix = homebrew_prefix();
+    let candidates = [
+        prefix.join("bin/mysqldump"),
+        prefix.join("opt/mysql/bin/mysqldump"),
+        prefix.join("opt/mysql@8.4/bin/mysqldump"),
+        prefix.join("opt/mysql@8.0/bin/mysqldump"),
+        prefix.join("opt/mariadb/bin/mariadb-dump"),
     ];
     candidates.into_iter().find(|p| p.exists())
 }

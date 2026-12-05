@@ -2,6 +2,21 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.0] - 2026-12-05
+
+### Added
+- **1-Click SQL Backup & Restore (`db-dump` / `db-import`):** Export and import `.sql` backups for MySQL and PostgreSQL directly from the macOS app or CLI.
+- **Auto-Fix Port Conflicts (`fix-ports`):** Automatically detects and resolves conflicting ports for stopped services in one click.
+- **Overview Dashboard (`Genel Bakış`):** Dedicated workspace overview showing total RAM, SSD usage, live Swift Charts memory area graph, VM status, and all active ports at a glance.
+- **Live Log Search & Auto-Refresh:** Filter logs by keyword, toggle live tail auto-refresh, and copy filtered logs in one click.
+- **Automatic Framework Detection:** Detects Laravel, WordPress, Symfony, and Composer projects and displays clean flat badges.
+
+### Changed
+- **Single-Pass Process Telemetry (`ProcessSnapshot`):** Replaced per-service `/bin/ps` spawning with a single `/bin/ps` pass for all projects and host VM metrics, plus instant `TcpListener` port conflict checks.
+- **Multi-Worker PHP Server (`PHP_CLI_SERVER_WORKERS=4`):** Enables concurrent request handling for static assets and AJAX/API calls, plus subdirectory index support in `router.php` and privileged-port `SIGKILL` fallback.
+- **Modern Flat macOS UI Redesign:** Crisp flat cards with 1px hairline borders, sidebar project search with hover Start/Stop buttons, tabbed project detail view, and clickable Menu Bar rows with quick browser launch.
+- **Modern Flat Website Redesign:** High-contrast flat UI with interactive live-RAM macOS preview, accessible workflow tabs, responsive comparison table, 2-state light/dark theme toggle, and full TR/EN localization.
+
 ## [0.5.3] - 2026-12-03
 
 ### Fixed

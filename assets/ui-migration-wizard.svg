@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" fill="none">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="680" rx="16" fill="#09090B"/>
+  <!-- Centered macOS Sheet -->
+  <rect x="190" y="28" width="820" height="624" rx="12" fill="#141417" stroke="#27272A" stroke-width="1.5"/>
+
+  <!-- Sheet Header -->
+  <rect x="214" y="48" width="38" height="38" rx="9" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-opacity="0.35"/>
+  <text x="225" y="73" class="sans" font-size="18" font-weight="700" fill="#60A5FA">⇄</text>
+  <text x="266" y="65" class="sans" font-size="16" font-weight="700" fill="#FAFAFA">Docker / OrbStack'tan Canlı Aktar</text>
+  <text x="266" y="83" class="sans" font-size="12" fill="#A1A1AA">Portları koruyarak projeleri LiteBox'a taşıyın ve sanal makineyi kapatın.</text>
+  <line x1="190" y1="102" x2="1010" y2="102" stroke="#27272A"/>
+
+  <!-- Detected VM Banner -->
+  <rect x="214" y="120" width="772" height="62" rx="9" fill="#F59E0B" fill-opacity="0.10" stroke="#F59E0B" stroke-opacity="0.3"/>
+  <rect x="230" y="135" width="32" height="32" rx="7" fill="#F59E0B" fill-opacity="0.18"/>
+  <text x="241" y="156" class="sans" font-size="15" font-weight="700" fill="#FBBF24">!</text>
+  <text x="276" y="147" class="sans" font-size="13.5" font-weight="600" fill="#FAFAFA">OrbStack aktif (797 MB RAM)</text>
+  <text x="276" y="166" class="sans" font-size="11.5" fill="#A1A1AA">Aktarım sonunda OrbStack kapatılır, portların boşalması beklenir ve 797 MB bellek geri kazanılır.</text>
+
+  <!-- Section: Aktarılabilir Projeler -->
+  <text x="218" y="210" class="sans" font-size="11.5" font-weight="700" fill="#A1A1AA" letter-spacing="0.4">AKTARILABİLİR PROJELER (2)</text>
+
+  <!-- Project 1 Card -->
+  <rect x="214" y="222" width="772" height="92" rx="9" fill="#18181B" stroke="#27272A"/>
+  <rect x="230" y="240" width="16" height="16" rx="4" fill="#10B981"/>
+  <text x="234" y="252" class="sans" font-size="11" font-weight="800" fill="#09090B">✓</text>
+  <text x="258" y="253" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">eticaret-api</text>
+  <rect x="350" y="238" width="66" height="20" rx="10" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-opacity="0.35"/>
+  <text x="360" y="251.5" class="sans" font-size="10.5" font-weight="600" fill="#60A5FA">Canlı DB</text>
+  <!-- Port Chips -->
+  <rect x="258" y="264" width="66" height="20" rx="10" fill="#6366F1" fill-opacity="0.16"/>
+  <text x="268" y="278" class="mono" font-size="10.5" font-weight="600" fill="#818CF8">PHP :80</text>
+  <rect x="332" y="264" width="90" height="20" rx="10" fill="#2563EB" fill-opacity="0.16"/>
+  <text x="342" y="278" class="mono" font-size="10.5" font-weight="600" fill="#60A5FA">MySQL :3306</text>
+  <rect x="430" y="264" width="84" height="20" rx="10" fill="#DC2626" fill-opacity="0.16"/>
+  <text x="440" y="278" class="mono" font-size="10.5" font-weight="600" fill="#F87171">Redis :6379</text>
+  <text x="258" y="302" class="mono" font-size="10.5" fill="#71717A">~/Projects/eticaret · Port 80 birebir korunur</text>
+
+  <!-- Project 2 Card -->
+  <rect x="214" y="324" width="772" height="84" rx="9" fill="#18181B" stroke="#27272A"/>
+  <rect x="230" y="342" width="16" height="16" rx="4" fill="#10B981"/>
+  <text x="234" y="354" class="sans" font-size="11" font-weight="800" fill="#09090B">✓</text>
+  <text x="258" y="355" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">entegra-db</text>
+  <rect x="346" y="340" width="66" height="20" rx="10" fill="#2563EB" fill-opacity="0.16" stroke="#3B82F6" stroke-opacity="0.35"/>
+  <text x="356" y="353.5" class="sans" font-size="10.5" font-weight="600" fill="#60A5FA">Canlı DB</text>
+  <rect x="258" y="366" width="90" height="20" rx="10" fill="#2563EB" fill-opacity="0.16"/>
+  <text x="268" y="380" class="mono" font-size="10.5" font-weight="600" fill="#60A5FA">MySQL :3307</text>
+  <rect x="356" y="366" width="114" height="20" rx="10" fill="#EA580C" fill-opacity="0.16"/>
+  <text x="366" y="380" class="mono" font-size="10.5" font-weight="600" fill="#FB923C">phpMyAdmin :8080</text>
+  <text x="258" y="399" class="mono" font-size="10.5" fill="#FBBF24">Çakışma önlendi: MySQL :3306 → :3307 olarak otomatik eşlendi</text>
+
+  <!-- Options Box -->
+  <text x="218" y="436" class="sans" font-size="11.5" font-weight="700" fill="#A1A1AA" letter-spacing="0.4">AKTARIM SEÇENEKLERİ</text>
+  <rect x="214" y="446" width="772" height="132" rx="9" fill="#18181B" stroke="#27272A"/>
+
+  <text x="234" y="472" class="sans" font-size="12.5" fill="#FAFAFA">Canlı veritabanı verilerini aktar (mysqldump / mariadb-dump / pg_dump)</text>
+  <rect x="932" y="458" width="36" height="20" rx="10" fill="#10B981"/><circle cx="958" cy="468" r="7" fill="#FFF"/>
+  <line x1="234" y1="484" x2="968" y2="484" stroke="#27272A"/>
+
+  <text x="234" y="505" class="sans" font-size="12.5" fill="#FAFAFA">Proje .env dosyasını otomatik güncelle (127.0.0.1 + portlar, yedek ~/.litebox altında)</text>
+  <rect x="932" y="491" width="36" height="20" rx="10" fill="#10B981"/><circle cx="958" cy="501" r="7" fill="#FFF"/>
+  <line x1="234" y1="517" x2="968" y2="517" stroke="#27272A"/>
+
+  <text x="234" y="538" class="sans" font-size="12.5" fill="#FAFAFA">Aktarım bitince OrbStack / Docker Desktop'ı kapat ve portların boşalmasını bekle</text>
+  <rect x="932" y="524" width="36" height="20" rx="10" fill="#10B981"/><circle cx="958" cy="534" r="7" fill="#FFF"/>
+  <line x1="234" y1="550" x2="968" y2="550" stroke="#27272A"/>
+
+  <text x="234" y="569" class="sans" font-size="12.5" fill="#FAFAFA">Aktarılan projeleri LiteBox'ta hemen başlat &amp; DB kullanıcılarını senkronize et</text>
+  <rect x="932" y="555" width="36" height="20" rx="10" fill="#10B981"/><circle cx="958" cy="565" r="7" fill="#FFF"/>
+
+  <!-- Footer -->
+  <line x1="190" y1="596" x2="1010" y2="596" stroke="#27272A"/>
+  <rect x="752" y="610" width="76" height="30" rx="7" fill="#1C1C20" stroke="#3F3F46"/>
+  <text x="770" y="629" class="sans" font-size="12" font-weight="600" fill="#D4D4D8">Vazgeç</text>
+  <rect x="838" y="610" width="148" height="30" rx="7" fill="#10B981"/>
+  <text x="854" y="629" class="sans" font-size="12" font-weight="700" fill="#09090B">Aktar ve VM'i Kapat</text>
+</svg>

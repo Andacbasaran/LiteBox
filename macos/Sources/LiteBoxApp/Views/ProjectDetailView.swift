@@ -2,95 +2,87 @@ import SwiftUI
 import AppKit
 import Charts
 
+enum ProjectDetailTab: String, CaseIterable {
+    case services = "Servisler"
+    case logs = "Günlükler"
+    case envAndDb = "Ortam & Veritabanı"
+}
+
 struct ProjectDetailView: View {
     @EnvironmentObject var appState: AppState
     let project: ProjectStatus
     @State private var confirmDelete = false
+    @State private var activeTab: ProjectDetailTab = .services
+    @State private var logSearch: String = ""
 
     private var isRunning: Bool { project.running_services > 0 }
     private var enabledServices: [ServiceStatus] {
         project.services.filter { $0.enabled || $0.metrics.running }
     }
+    private var hasPortConflict: Bool {
+        enabledServices.contains { $0.port_conflict }
+    }
+    private var hasDatabase: Bool {
+        project.config.mysql.enabled || project.config.postgres.enabled
+    }
+
+    private var filteredLogs: String {
+        let q = logSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return appState.logsText }
+        let matched = appState.logsText
+            .components(separatedBy: .newlines)
+            .filter { $0.localizedCaseInsensitiveContains(q) }
+        return matched.isEmpty ? "'\(q)' ile eşleşen satır bulunamadı." : matched.joined(separator: "\n")
+    }
 
     var body: some View {
-        Form {
-            Section {
-                overview
-                if appState.globalStatus.host_vm.running {
-                    vmCallout
-                }
-            }
+        VStack(spacing: 0) {
+            // Flat Project Header Strip
+            headerBar
+                .padding(.horizontal, 22)
+                .padding(.vertical, 14)
+                .background(Color(nsColor: .windowBackgroundColor))
 
-            Section("Servisler") {
-                ForEach(enabledServices) { svc in
-                    ServiceRow(project: project, svc: svc)
-                }
-            }
+            Divider()
 
-            if appState.ramHistory.count >= 2 {
-                Section {
-                    ramChart
-                } header: {
-                    Text("Bellek Geçmişi")
-                } footer: {
-                    Text("Tüm LiteBox projelerinin toplam bellek kullanımı, son 3 dakika.")
-                }
-            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // 4-Column Flat Metric Strip
+                    metricStrip
 
-            Section {
-                Text(project.env_snippet)
-                    .font(.system(.callout, design: .monospaced))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 2)
-            } header: {
-                HStack {
-                    Text("Ortam Değişkenleri")
-                    Spacer()
-                    Button("Kopyala") { copyEnv() }
-                        .buttonStyle(.link)
-                        .font(.callout)
-                }
-            } footer: {
-                Text("Laravel, Symfony veya herhangi bir PHP projesinin .env dosyasına yapıştırın.")
-            }
+                    // Port conflict banner with 1-click Auto-Fix
+                    if hasPortConflict {
+                        portConflictCallout
+                    }
 
-            Section("Günlükler") {
-                Picker("Servis", selection: $appState.selectedLogService) {
-                    Text("Tümü").tag("all")
-                    ForEach(enabledServices) { svc in
-                        Text(ServiceStyle.of(svc.name).title).tag(svc.name)
+                    // Host VM warning if Docker/OrbStack is still running
+                    if appState.globalStatus.host_vm.running {
+                        vmCallout
+                    }
+
+                    // Segmented Tab Bar
+                    Picker("", selection: $activeTab) {
+                        ForEach(ProjectDetailTab.allCases, id: \.self) { tab in
+                            Text(tab.rawValue).tag(tab)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 420)
+
+                    // Active Tab Content
+                    switch activeTab {
+                    case .services:
+                        servicesTab
+                    case .logs:
+                        logsTab
+                    case .envAndDb:
+                        envAndDbTab
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-
-                ScrollView {
-                    Text(appState.logsText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                }
-                .frame(height: 200)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(.separator, lineWidth: 0.5)
-                )
-
-                HStack {
-                    Spacer()
-                    Button("Temizle") {
-                        Task { await appState.clearLogs(for: project.id) }
-                    }
-                    Button("Yenile") {
-                        Task { await appState.loadLogs(for: project.id) }
-                    }
-                }
+                .padding(22)
             }
         }
-        .formStyle(.grouped)
         .navigationTitle(project.config.name)
         .navigationSubtitle(project.config.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
         .toolbar { toolbarContent }
@@ -120,70 +112,138 @@ struct ProjectDetailView: View {
         }
     }
 
-    // MARK: Overview
+    // MARK: - Header Bar
 
-    private var overview: some View {
-        HStack(spacing: 0) {
-            statGauge(
-                value: project.total_ram_mb, max: 512,
-                valueText: "\(Int(project.total_ram_mb.rounded()))",
-                title: "Bellek", caption: "MB RAM",
+    private var headerBar: some View {
+        HStack(spacing: 14) {
+            ProjectAvatar(name: project.config.name, size: 38, active: isRunning)
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(project.config.name)
+                        .font(.title3.weight(.semibold))
+                    if let fw = project.framework {
+                        FrameworkBadge(name: fw)
+                    }
+                    StatusPill(
+                        text: isRunning ? "Çalışıyor" : "Uykuda",
+                        color: isRunning ? .green : .secondary
+                    )
+                }
+                Text(project.config.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer()
+
+            HStack(spacing: 8) {
+                if project.config.php.enabled && isRunning {
+                    Button {
+                        if let url = URL(string: "http://127.0.0.1:\(project.config.php.port)") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Label("Aç :\(project.config.php.port)", systemImage: "arrow.up.forward.app")
+                    }
+                    .controlSize(.regular)
+                }
+
+                if isRunning {
+                    Button {
+                        Task { await appState.restartProject(project.id) }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .help("Yeniden başlat")
+                    .disabled(appState.isBusy)
+                }
+
+                Button {
+                    Task {
+                        if isRunning {
+                            await appState.stopProject(project.id)
+                        } else {
+                            await appState.startProject(project.id)
+                        }
+                    }
+                } label: {
+                    Label(isRunning ? "Durdur" : "Başlat", systemImage: isRunning ? "stop.fill" : "play.fill")
+                        .frame(minWidth: 78)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isRunning ? .red : .accentColor)
+                .disabled(appState.isBusy)
+            }
+        }
+    }
+
+    // MARK: - Metric Strip
+
+    private var metricStrip: some View {
+        let enabledCount = max(project.services.filter { $0.enabled }.count, 1)
+        let sleepActive = appState.autoSleepEnabled && project.config.auto_sleep_minutes > 0
+        let firstUptime = enabledServices.first(where: { $0.metrics.running })?.metrics.uptime
+
+        return HStack(spacing: 12) {
+            FlatMetricCard(
+                title: "Canlı Bellek",
+                value: formatMB(project.total_ram_mb),
+                caption: isRunning ? "Native RSS tüketimi" : "Boşta 0 MB RAM",
+                symbol: "memorychip",
                 tint: .green
             )
-            Divider().frame(height: 70)
-            statGauge(
-                value: project.disk_mb, max: 2048,
-                valueText: "\(Int(project.disk_mb.rounded()))",
-                title: "Depolama", caption: "MB SSD",
+            FlatMetricCard(
+                title: "İzole SSD",
+                value: formatMB(project.disk_mb),
+                caption: "~/.litebox/projects/\(project.id)",
+                symbol: "internaldrive",
                 tint: .blue
             )
-            Divider().frame(height: 70)
-            let enabledCount = max(project.services.filter { $0.enabled }.count, 1)
-            statGauge(
-                value: Double(project.running_services), max: Double(enabledCount),
-                valueText: "\(project.running_services)/\(enabledCount)",
-                title: "Servisler", caption: isRunning ? "Çalışıyor" : "Uykuda",
-                tint: .orange
+            FlatMetricCard(
+                title: "Servisler",
+                value: "\(project.running_services) / \(enabledCount)",
+                caption: firstUptime.map { "Çalışma: \($0)" } ?? "Tümü durduruldu",
+                symbol: "cpu",
+                tint: .indigo
             )
-            Divider().frame(height: 70)
-            VStack(spacing: 6) {
-                let sleepActive = appState.autoSleepEnabled && project.config.auto_sleep_minutes > 0
-                Image(systemName: sleepActive ? "moon.zzz.fill" : "moon.zzz")
-                    .font(.system(size: 26))
-                    .foregroundStyle(sleepActive ? Color.indigo : Color.secondary)
-                    .frame(height: 64)
-                Text("Otomatik Uyku")
-                    .font(.callout.weight(.medium))
-                Text(sleepActive ? "\(project.config.auto_sleep_minutes) dk sonra" : "Kapalı")
+            FlatMetricCard(
+                title: "Otomatik Uyku",
+                value: sleepActive ? "\(project.config.auto_sleep_minutes) dk" : "Kapalı",
+                caption: sleepActive ? "Boşta otomatik durdur" : "Ayarlar'dan açılabilir",
+                symbol: sleepActive ? "moon.zzz.fill" : "moon.zzz",
+                tint: sleepActive ? .purple : .secondary
+            )
+        }
+    }
+
+    private var portConflictCallout: some View {
+        HStack(spacing: 12) {
+            IconTile(symbol: "exclamationmark.octagon.fill", tint: .red, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Port çakışması algılandı")
+                    .font(.callout.weight(.semibold))
+                Text("Bir veya daha fazla servisin portu başka bir süreç tarafından kullanılıyor.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity)
-        }
-        .padding(.vertical, 8)
-    }
-
-    private func statGauge(value: Double, max maxValue: Double, valueText: String, title: String, caption: String, tint: Color) -> some View {
-        VStack(spacing: 6) {
-            Gauge(value: min(value, maxValue), in: 0...maxValue) {
-                Text(title)
-            } currentValueLabel: {
-                Text(valueText)
-                    .font(.system(.callout, design: .rounded).weight(.semibold))
-                    .monospacedDigit()
+            Spacer()
+            Button("Portları Otomatik Düzelt") {
+                Task { await appState.fixPorts(project.id) }
             }
-            .gaugeStyle(.accessoryCircularCapacity)
-            .tint(tint.gradient)
-            .scaleEffect(1.1)
-            .frame(height: 64)
-
-            Text(title)
-                .font(.callout.weight(.medium))
-            Text(caption)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
+            .disabled(appState.isBusy)
         }
-        .frame(maxWidth: .infinity)
+        .padding(12)
+        .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.25), lineWidth: 0.75)
+        )
     }
 
     private var vmCallout: some View {
@@ -191,23 +251,71 @@ struct ProjectDetailView: View {
         return HStack(spacing: 12) {
             IconTile(symbol: "exclamationmark.triangle.fill", tint: .orange, size: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(vm.runtime_name) hâlâ çalışıyor")
+                Text("\(vm.runtime_name) arka planda hâlâ açık")
                     .font(.callout.weight(.medium))
-                Text("Arka planda \(formatMB(vm.rss_mb)) bellek kullanıyor. Projelerinizi LiteBox'a taşıdıysanız kapatabilirsiniz.")
+                Text("\(formatMB(vm.rss_mb)) bellek tüketiyor. Projelerinizi LiteBox'a taşıdıysanız kapatıp RAM'i geri kazanabilirsiniz.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
         }
-        .padding(.vertical, 2)
+        .padding(12)
+        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.25), lineWidth: 0.75)
+        )
     }
 
-    // MARK: Chart
+    // MARK: - Tab 1: Services & Live Chart
+
+    private var servicesTab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(spacing: 0) {
+                ForEach(Array(enabledServices.enumerated()), id: \.element.id) { idx, svc in
+                    ServiceRow(project: project, svc: svc)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    if idx < enabledServices.count - 1 {
+                        Divider().padding(.leading, 56)
+                    }
+                }
+            }
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+            )
+
+            if appState.ramHistory.count >= 2 {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Bellek Geçmişi")
+                            .font(.headline)
+                        Spacer()
+                        Text("Tüm projeler · son 3 dk")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    ramChart
+                }
+                .padding(14)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+                )
+            }
+        }
+    }
 
     private var ramChart: some View {
         let showVM = appState.ramHistory.contains { $0.vm > 0 }
         return Chart {
             ForEach(appState.ramHistory) { s in
+                AreaMark(x: .value("Zaman", s.date), y: .value("MB", s.litebox))
+                    .foregroundStyle(Color.green.opacity(0.12))
+                    .interpolationMethod(.monotone)
                 LineMark(x: .value("Zaman", s.date), y: .value("MB", s.litebox))
                     .foregroundStyle(by: .value("Kaynak", "LiteBox"))
                     .interpolationMethod(.monotone)
@@ -230,11 +338,180 @@ struct ProjectDetailView: View {
                 }
             }
         }
-        .frame(height: 140)
-        .padding(.vertical, 4)
+        .frame(height: 130)
     }
 
-    // MARK: Toolbar
+    // MARK: - Tab 2: Logs (with Search & Live Tail)
+
+    private var logsTab: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Picker("Servis", selection: $appState.selectedLogService) {
+                    Text("Tümü").tag("all")
+                    ForEach(enabledServices) { svc in
+                        Text(ServiceStyle.of(svc.name).title).tag(svc.name)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 360)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Loglarda ara…", text: $logSearch)
+                        .textFieldStyle(.plain)
+                        .font(.callout)
+                        .frame(width: 150)
+                    if !logSearch.isEmpty {
+                        Button {
+                            logSearch = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.separator, lineWidth: 0.75))
+
+                Toggle("Canlı", isOn: $appState.autoRefreshLogs)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            ScrollView {
+                Text(filteredLogs)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+            }
+            .frame(minHeight: 300, maxHeight: 420)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.7), lineWidth: 0.75)
+            )
+
+            HStack {
+                Button("Kopyala") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(filteredLogs, forType: .string)
+                    appState.showToast("Loglar panoya kopyalandı")
+                }
+                Spacer()
+                Button("Temizle") {
+                    Task { await appState.clearLogs(for: project.id) }
+                }
+                Button("Yenile") {
+                    Task { await appState.loadLogs(for: project.id) }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+        )
+    }
+
+    // MARK: - Tab 3: .env & Database Backup/Restore
+
+    private var envAndDbTab: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            // Database Dump & Restore Card
+            if hasDatabase {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        IconTile(symbol: "externaldrive.badge.timemachine", tint: .blue, size: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Veritabanı Yedekleme ve İçe Aktarma")
+                                .font(.headline)
+                            Text("Çalışan \(project.config.mysql.enabled ? "MySQL" : "PostgreSQL") veritabanından tek tıkla .sql yedeği alın veya mevcut bir .sql dosyasını aktarın.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            appState.dumpDatabase(project: project)
+                        } label: {
+                            Label("SQL Yedeği Al (.sql)", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(appState.isBusy || !isRunning)
+
+                        Button {
+                            appState.importDatabase(project: project)
+                        } label: {
+                            Label("SQL İçe Aktar (.sql)", systemImage: "square.and.arrow.down")
+                        }
+                        .disabled(appState.isBusy || !isRunning)
+
+                        if !isRunning {
+                            Text("Yedekleme için önce servisi başlatın.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(14)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+                )
+            }
+
+            // .env Card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Ortam Değişkenleri (.env)")
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        copyEnv()
+                    } label: {
+                        Label("Kopyala", systemImage: "doc.on.clipboard")
+                    }
+                    .controlSize(.small)
+                }
+
+                Text(project.env_snippet)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(.separator.opacity(0.7), lineWidth: 0.75)
+                    )
+
+                Text("Laravel, Symfony veya herhangi bir PHP projesinin .env dosyasına yapıştırın.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+            )
+        }
+    }
+
+    // MARK: - Toolbar
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
@@ -263,48 +540,12 @@ struct ProjectDetailView: View {
             }
             .help("Terminal aç")
 
-            if project.config.php.enabled {
-                Button {
-                    if let url = URL(string: "http://127.0.0.1:\(project.config.php.port)") {
-                        NSWorkspace.shared.open(url)
-                    }
-                } label: {
-                    Label("Tarayıcıda Aç", systemImage: "safari")
-                }
-                .help("Tarayıcıda aç")
-                .disabled(!isRunning)
-            }
-
             Button {
                 copyEnv()
             } label: {
                 Label(".env Kopyala", systemImage: "doc.on.clipboard")
             }
             .help(".env değişkenlerini kopyala")
-
-            if isRunning {
-                Button {
-                    Task { await appState.restartProject(project.id) }
-                } label: {
-                    Label("Yeniden Başlat", systemImage: "arrow.clockwise")
-                }
-                .help("Yeniden başlat")
-                .disabled(appState.isBusy)
-            }
-
-            Button {
-                Task {
-                    if isRunning {
-                        await appState.stopProject(project.id)
-                    } else {
-                        await appState.startProject(project.id)
-                    }
-                }
-            } label: {
-                Label(isRunning ? "Durdur" : "Başlat", systemImage: isRunning ? "stop.fill" : "play.fill")
-            }
-            .help(isRunning ? "Tüm servisleri durdur" : "Tüm servisleri başlat")
-            .disabled(appState.isBusy)
 
             Menu {
                 Button("Düzenle…", systemImage: "slider.horizontal.3") {
@@ -369,6 +610,11 @@ struct ServiceRow: View {
                     Text(":\(svc.port)")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                    if !svc.memory_limit.isEmpty {
+                        Text("· \(svc.memory_limit)")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 Text(svc.endpoint)
                     .font(.caption.monospaced())
@@ -384,7 +630,7 @@ struct ServiceRow: View {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(formatMB(svc.metrics.rss_mb))
                         .font(.callout.monospacedDigit().weight(.medium))
-                    Text(String(format: "%%%.1f CPU", svc.metrics.cpu_percent))
+                    Text(String(format: "%%%.1f CPU · %@", svc.metrics.cpu_percent, svc.metrics.uptime))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -431,6 +677,5 @@ struct ServiceRow: View {
             .controlSize(.small)
             .disabled(appState.isBusy)
         }
-        .padding(.vertical, 3)
     }
 }

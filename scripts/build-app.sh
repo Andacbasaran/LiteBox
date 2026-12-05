@@ -17,6 +17,7 @@ mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 cp "$ROOT_DIR/macos/.build/release/LiteBoxApp" "$APP_DIR/Contents/MacOS/LiteBoxApp"
 cp "$ROOT_DIR/core/target/release/litebox" "$APP_DIR/Contents/Resources/litebox"
+strip -x "$APP_DIR/Contents/MacOS/LiteBoxApp" || true
 chmod +x "$APP_DIR/Contents/MacOS/LiteBoxApp" "$APP_DIR/Contents/Resources/litebox"
 
 "$ROOT_DIR/scripts/make-icon.sh"
@@ -42,9 +43,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.5.4</string>
+    <string>0.6.0</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSApplicationCategoryType</key>
