@@ -16,6 +16,18 @@ struct DockerImportSheet: View {
     @State private var startAfter = true
     @State private var isMigrating = false
     @State private var migrationResult: DockerMigrationResult?
+    @State private var currentStep = 0
+    @State private var currentStepTitle = "Hazırlanıyor…"
+    @State private var liveLogs: [String] = []
+    @State private var elapsedSeconds = 0
+    @State private var timerTask: Task<Void, Never>?
+
+    private let migrationSteps = [
+        (1, "Projeler & Veritabanı Yedekleri"),
+        (2, "Sanal Makine Kapatma & Port Doğrulama"),
+        (3, "Homebrew Çalışma Ortamları"),
+        (4, "LiteBox Başlatma & SQL İçe Aktarma")
+    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,19 +57,7 @@ struct DockerImportSheet: View {
             if let res = migrationResult {
                 resultView(res)
             } else if isMigrating {
-                VStack(spacing: 14) {
-                    ProgressView()
-                        .controlSize(.large)
-                    Text("Projeler aktarılıyor…")
-                        .font(.headline)
-                    Text("Veritabanları yedekleniyor, Docker / OrbStack kapatılıyor ve servisler LiteBox'ta başlatılıyor. Lütfen bekleyin.")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 420)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                migratingView
             } else if isScanning {
                 VStack(spacing: 12) {
                     ProgressView()
@@ -105,7 +105,18 @@ struct DockerImportSheet: View {
                 if migrationResult == nil && !isMigrating {
                     Button {
                         Task {
+                            currentStep = 1
+                            currentStepTitle = "Aktarım başlatılıyor…"
+                            liveLogs = []
+                            elapsedSeconds = 0
                             isMigrating = true
+                            timerTask?.cancel()
+                            timerTask = Task {
+                                while !Task.isCancelled {
+                                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                                    if !Task.isCancelled { elapsedSeconds += 1 }
+                                }
+                            }
                             let res = await appState.migrateFromDocker(
                                 ids: Array(selectedIds),
                                 includeStopped: includeStopped,
@@ -113,7 +124,10 @@ struct DockerImportSheet: View {
                                 stopVm: stopVm,
                                 startAfter: startAfter,
                                 updateEnv: updateEnv
-                            )
+                            ) { line in
+                                handleProgressLine(line)
+                            }
+                            timerTask?.cancel()
                             isMigrating = false
                             if let res {
                                 migrationResult = res
@@ -141,6 +155,151 @@ struct DockerImportSheet: View {
         .frame(width: 600, height: 560)
         .task {
             await runScan()
+        }
+        .onDisappear {
+            timerTask?.cancel()
+        }
+    }
+
+    private var migratingView: some View {
+        let mins = elapsedSeconds / 60
+        let secs = elapsedSeconds % 60
+        let timeStr = String(format: "%02d:%02d", mins, secs)
+        let progress = min(1.0, max(0.08, Double(max(currentStep - 1, 0)) / 4.0 + 0.12))
+
+        return VStack(alignment: .leading, spacing: 16) {
+            // Top active status bar + elapsed clock
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(currentStepTitle)
+                        .font(.headline)
+                        .lineLimit(1)
+                    Spacer()
+                    Text(timeStr)
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
+                }
+                ProgressView(value: progress)
+                    .progressViewStyle(.linear)
+                    .tint(.accentColor)
+            }
+
+            // 4-Step Live Checklist
+            VStack(spacing: 0) {
+                ForEach(Array(migrationSteps.enumerated()), id: \.element.0) { idx, item in
+                    let stepNum = item.0
+                    let done = currentStep > stepNum
+                    let active = currentStep == stepNum
+                    HStack(spacing: 10) {
+                        if done {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .frame(width: 18)
+                        } else if active {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(width: 18)
+                        } else {
+                            Image(systemName: "circle")
+                                .foregroundStyle(.tertiary)
+                                .frame(width: 18)
+                        }
+                        Text("\(stepNum). \(item.1)")
+                            .font(.callout.weight(active ? .semibold : .regular))
+                            .foregroundStyle(done || active ? .primary : .secondary)
+                        Spacer()
+                        if done {
+                            Text("Tamam")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.green)
+                        } else if active {
+                            Text("İşleniyor…")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    if idx < migrationSteps.count - 1 {
+                        Divider().padding(.leading, 40)
+                    }
+                }
+            }
+            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.separator.opacity(0.65), lineWidth: 0.75)
+            )
+
+            // Live Event Feed
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("CANLI İŞLEM GÜNLÜĞÜ")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .tracking(0.5)
+                    Spacer()
+                    Text("\(liveLogs.count) olay")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            if liveLogs.isEmpty {
+                                Text("Aktarım motoru başlatılıyor…")
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(Array(liveLogs.enumerated()), id: \.offset) { idx, entry in
+                                    Text(entry)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .foregroundStyle(
+                                            entry.hasPrefix("✓") ? Color.green :
+                                            entry.hasPrefix("⚠") ? Color.orange : Color.primary
+                                        )
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(idx)
+                                }
+                            }
+                        }
+                        .padding(10)
+                    }
+                    .onChange(of: liveLogs.count) { _, newCount in
+                        if newCount > 0 {
+                            withAnimation { proxy.scrollTo(newCount - 1, anchor: .bottom) }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.separator.opacity(0.7), lineWidth: 0.75)
+                )
+            }
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private func handleProgressLine(_ line: String) {
+        guard line.hasPrefix("PROGRESS|") else { return }
+        let parts = line.split(separator: "|", maxSplits: 4, omittingEmptySubsequences: false)
+        guard parts.count >= 3 else { return }
+        if parts[1] == "step", parts.count >= 5, let stepNum = Int(parts[2]) {
+            currentStep = stepNum
+            currentStepTitle = String(parts[4])
+        } else if parts[1] == "detail" {
+            let msg = parts[2...].joined(separator: "|")
+            liveLogs.append(msg)
         }
     }
 

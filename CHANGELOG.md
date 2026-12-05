@@ -2,6 +2,11 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.6.2] - 2026-12-05
+
+### Added
+- **Live Interactive Migration Progress UI:** Streams real-time progress events from the Rust migration engine (`PROGRESS|step` & `PROGRESS|detail`) into the macOS Migration Sheet with a 4-step checklist, linear progress bar, live elapsed timer, and auto-scrolling activity feed showing database dump sizes, port-release checks, and service startup status.
+
 ## [0.6.1] - 2026-12-05
 
 ### Fixed

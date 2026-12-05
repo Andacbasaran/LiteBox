@@ -177,7 +177,8 @@ final class AppState: ObservableObject {
         migrateDb: Bool,
         stopVm: Bool,
         startAfter: Bool,
-        updateEnv: Bool = true
+        updateEnv: Bool = true,
+        onProgress: (@MainActor @Sendable (String) -> Void)? = nil
     ) async -> DockerMigrationResult? {
         var result: DockerMigrationResult?
         await performAction("Docker / OrbStack projeleri aktarılıyor…") {
@@ -190,7 +191,16 @@ final class AppState: ObservableObject {
                 "--update-env", updateEnv ? "true" : "false"
             ]
             if includeStopped { args.append("--all") }
-            let res = try await CoreBridge.shared.run(args, as: DockerMigrationResult.self)
+            let res: DockerMigrationResult
+            if let onProgress {
+                res = try await CoreBridge.shared.runStreaming(args, as: DockerMigrationResult.self) { line in
+                    Task { @MainActor in
+                        onProgress(line)
+                    }
+                }
+            } else {
+                res = try await CoreBridge.shared.run(args, as: DockerMigrationResult.self)
+            }
             result = res
             await self.refreshStatus()
             if let first = res.migrated_ids.first {

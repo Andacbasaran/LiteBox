@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -1094,6 +1095,16 @@ pub fn rewrite_project_env_for_litebox(
     Ok(true)
 }
 
+fn emit_step(step: usize, total: usize, title: &str) {
+    let _ = writeln!(std::io::stderr(), "PROGRESS|step|{}|{}|{}", step, total, title);
+    let _ = std::io::stderr().flush();
+}
+
+fn emit_detail(msg: &str) {
+    let _ = writeln!(std::io::stderr(), "PROGRESS|detail|{}", msg);
+    let _ = std::io::stderr().flush();
+}
+
 pub fn migrate_from_docker(
     selected_ids: &[String],
     include_stopped: bool,
@@ -1129,8 +1140,10 @@ pub fn migrate_from_docker(
     let mut pg_dumps: Vec<(String, PathBuf)> = Vec::new();
     let mut required_ports: Vec<u16> = Vec::new();
 
-    // 1. Register projects, rewrite .env (with .env.docker.bak), & dump live DBs BEFORE stopping Docker/OrbStack
+    // 1. Register projects, rewrite .env (with ~/.litebox backup), & dump live DBs BEFORE stopping Docker/OrbStack
+    emit_step(1, 4, "Projeler kaydediliyor ve canlı veritabanları yedekleniyor…");
     for cand in &chosen {
+        emit_detail(&format!("→ {} yapılandırması kaydediliyor…", cand.name));
         fs::create_dir_all(&cand.config.path)?;
         let saved = add_or_update_project(cand.config.clone())?;
         let dirs = ensure_project_dirs(&saved.id)?;
@@ -1158,7 +1171,10 @@ pub fn migrate_from_docker(
 
         if update_env {
             match rewrite_project_env_for_litebox(Path::new(&saved.path), &saved, &cand.containers) {
-                Ok(true) => env_updated.push(saved.id.clone()),
+                Ok(true) => {
+                    env_updated.push(saved.id.clone());
+                    emit_detail(&format!("✓ {} .env dosyası 127.0.0.1'e uyarlandı", saved.name));
+                }
                 Ok(false) => {}
                 Err(e) => warnings.push(format!("{} .env güncellenemedi: {}", saved.name, e)),
             }
@@ -1170,16 +1186,32 @@ pub fn migrate_from_docker(
                     continue;
                 }
                 if c.service_kind == "mysql" {
+                    emit_detail(&format!("⏳ {} MySQL veritabanları dışa aktarılıyor…", c.name));
                     let dump_path = dirs.mysql_dir.join("migrated.sql");
                     match dump_mysql_container(&docker, c, &dump_path) {
-                        Ok(()) => mysql_dumps.push((saved.id.clone(), dump_path)),
-                        Err(e) => warnings.push(format!("{} DB dump atlandı: {}", c.name, e)),
+                        Ok(()) => {
+                            let mb = fs::metadata(&dump_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                            emit_detail(&format!("✓ {} SQL yedeği hazır ({:.1} MB)", c.name, mb));
+                            mysql_dumps.push((saved.id.clone(), dump_path));
+                        }
+                        Err(e) => {
+                            emit_detail(&format!("⚠ {} DB yedeği atlandı", c.name));
+                            warnings.push(format!("{} DB dump atlandı: {}", c.name, e));
+                        }
                     }
                 } else if c.service_kind == "postgres" {
+                    emit_detail(&format!("⏳ {} PostgreSQL veritabanı dışa aktarılıyor…", c.name));
                     let dump_path = dirs.postgres_dir.join("migrated.sql");
                     match dump_postgres_container(&docker, c, &dump_path) {
-                        Ok(()) => pg_dumps.push((saved.id.clone(), dump_path)),
-                        Err(e) => warnings.push(format!("{} DB dump atlandı: {}", c.name, e)),
+                        Ok(()) => {
+                            let mb = fs::metadata(&dump_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                            emit_detail(&format!("✓ {} SQL yedeği hazır ({:.1} MB)", c.name, mb));
+                            pg_dumps.push((saved.id.clone(), dump_path));
+                        }
+                        Err(e) => {
+                            emit_detail(&format!("⚠ {} DB yedeği atlandı", c.name));
+                            warnings.push(format!("{} DB dump atlandı: {}", c.name, e));
+                        }
                     }
                 }
             }
@@ -1187,37 +1219,49 @@ pub fn migrate_from_docker(
     }
 
     // 2. Stop Docker / OrbStack if requested and WAIT until all required ports are genuinely free!
+    emit_step(2, 4, "Docker / OrbStack kapatılıyor ve portlar doğrulanıyor…");
     let stopped_vm = if stop_vm {
+        emit_detail("⏳ Sanal makine kapatılıyor…");
         let stopped = stop_docker_and_orbstack().unwrap_or(false);
+        emit_detail("⏳ TCP portlarının serbest kalması bekleniyor…");
         let still_busy = wait_for_ports_free(&required_ports, 12);
         if !still_busy.is_empty() {
+            emit_detail(&format!("⚠ Bazı portlar hâlâ meşgul: {:?}", still_busy));
             warnings.push(format!(
                 "Bazı portlar hâlâ kullanımda ({:?}). Gerekirse 'Portları Otomatik Düzelt' kullanabilirsiniz.",
                 still_busy
             ));
+        } else {
+            emit_detail("✓ Sanal makine kapatıldı, tüm portlar boş");
         }
         stopped
     } else {
+        emit_detail("→ VM kapatma seçeneği kapalı, atlandı");
         false
     };
 
     // 3. Auto-install any missing Homebrew runtimes needed by the migrated projects
+    emit_step(3, 4, "Homebrew çalışma ortamları kontrol ediliyor…");
     if start_after {
         ensure_required_runtimes(&chosen, &mut warnings);
+        emit_detail("✓ Gerekli tüm native servisler hazır");
     }
 
     // 4. Start migrated projects in LiteBox, sync Docker DB users, & import SQL dumps
+    emit_step(4, 4, "Projeler LiteBox'ta başlatılıyor ve veritabanları aktarılıyor…");
     let mut started_ids: Vec<String> = Vec::new();
     let mut db_imported: Vec<String> = Vec::new();
 
     if start_after {
         for cand in &chosen {
+            emit_detail(&format!("⏳ {} başlatılıyor…", cand.name));
             match start_project(&cand.config) {
                 Ok(_) => {
                     started_ids.push(cand.id.clone());
+                    emit_detail(&format!("✓ {} servisleri ayağa kalktı", cand.name));
                     let dirs = ensure_project_dirs(&cand.id)?;
 
-                    // Sync Docker's MYSQL_USER/MYSQL_PASSWORD so existing app credentials keep working
+                    // Sync Docker's MYSQL_ROOT_PASSWORD & MYSQL_USER/MYSQL_PASSWORD so existing app credentials keep working
                     if cand.config.mysql.enabled {
                         if let Some(mysql_cli) = find_mysql_client() {
                             let sock = dirs.mysql_dir.join("mysql.sock");
@@ -1232,6 +1276,8 @@ pub fn migrate_from_docker(
                     if let Some((_, sql_path)) = mysql_dumps.iter().find(|(id, _)| id == &cand.id) {
                         if let Some(mysql_cli) = find_mysql_client() {
                             let sock = dirs.mysql_dir.join("mysql.sock");
+                            let mb = fs::metadata(sql_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                            emit_detail(&format!("⏳ {} MySQL verisi içeri aktarılıyor ({:.1} MB)…", cand.name, mb));
                             if let Ok(file) = fs::File::open(sql_path) {
                                 let out = Command::new(&mysql_cli)
                                     .arg(format!("--socket={}", sock.display()))
@@ -1243,8 +1289,10 @@ pub fn migrate_from_docker(
                                     Ok(o) if o.status.success() => {
                                         db_imported.push(format!("{}:mysql", cand.id));
                                         let _ = fs::remove_file(sql_path);
+                                        emit_detail(&format!("✓ {} MySQL veritabanı aktarıldı", cand.name));
                                     }
                                     Ok(o) => {
+                                        emit_detail(&format!("⚠ {} MySQL aktarımı hata verdi", cand.name));
                                         warnings.push(format!(
                                             "{} MySQL dump içe aktarılamadı: {} (dosya korundu: {})",
                                             cand.id,
@@ -1263,6 +1311,8 @@ pub fn migrate_from_docker(
                     if let Some((_, sql_path)) = pg_dumps.iter().find(|(id, _)| id == &cand.id) {
                         if let Some(bin_dir) = find_postgres_bin_dir() {
                             let psql = bin_dir.join("psql");
+                            let mb = fs::metadata(sql_path).map(|m| m.len() as f64 / (1024.0 * 1024.0)).unwrap_or(0.0);
+                            emit_detail(&format!("⏳ {} PostgreSQL verisi içeri aktarılıyor ({:.1} MB)…", cand.name, mb));
                             let out = Command::new(&psql)
                                 .arg("-h")
                                 .arg("127.0.0.1")
@@ -1279,8 +1329,10 @@ pub fn migrate_from_docker(
                                 Ok(o) if o.status.success() => {
                                     db_imported.push(format!("{}:postgres", cand.id));
                                     let _ = fs::remove_file(sql_path);
+                                    emit_detail(&format!("✓ {} PostgreSQL veritabanı aktarıldı", cand.name));
                                 }
                                 Ok(o) => {
+                                    emit_detail(&format!("⚠ {} PostgreSQL aktarımı hata verdi", cand.name));
                                     warnings.push(format!(
                                         "{} PostgreSQL dump içe aktarılamadı: {}",
                                         cand.id,
@@ -1295,6 +1347,7 @@ pub fn migrate_from_docker(
                     }
                 }
                 Err(e) => {
+                    emit_detail(&format!("⚠ {} başlatılamadı", cand.name));
                     warnings.push(format!("{} başlatılamadı: {}", cand.name, e));
                 }
             }
