@@ -108,12 +108,62 @@ pub fn install_docker_compat() -> Result<DockerCompatStatus> {
     }
 
     if let Some(home) = dirs::home_dir() {
-        let zshrc = home.join(".zshrc");
-        let _ = update_shell_profile(&zshrc, true);
-        let bash_profile = home.join(".bash_profile");
-        if bash_profile.exists() {
-            let _ = update_shell_profile(&bash_profile, true);
+        for profile in [".zshrc", ".zprofile", ".bash_profile", ".bashrc"] {
+            let p = home.join(profile);
+            if profile == ".zshrc" || profile == ".zprofile" || p.exists() {
+                let _ = update_shell_profile(&p, true);
+            }
         }
+    }
+
+    // Also link /usr/local/bin/docker & docker-compose so #!/bin/bash .command scripts
+    // (which ignore ~/.zshrc) resolve to LiteBox instead of a stopped OrbStack/Docker VM.
+    // Back up any previous symlink targets so uninstall restores them cleanly.
+    let docker_shim = bin_dir.join("docker");
+    let compose_shim = bin_dir.join("docker-compose");
+    let backup_file = bin_dir.join("usr_local_backup.json");
+    let mut backups: HashMap<String, String> = fs::read_to_string(&backup_file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let mut need_admin = false;
+    for (sys_path, shim_target) in [
+        ("/usr/local/bin/docker", &docker_shim),
+        ("/usr/local/bin/docker-compose", &compose_shim),
+    ] {
+        let p = Path::new(sys_path);
+        if let Ok(existing_target) = fs::read_link(p) {
+            if existing_target != *shim_target && !backups.contains_key(sys_path) {
+                backups.insert(
+                    sys_path.to_string(),
+                    existing_target.to_string_lossy().to_string(),
+                );
+            }
+        }
+        if fs::read_link(p).ok().as_deref() != Some(shim_target.as_path()) {
+            let _ = fs::remove_file(p);
+            if symlink(shim_target, p).is_err() {
+                need_admin = true;
+            }
+        }
+    }
+    if !backups.is_empty() {
+        let _ = fs::write(&backup_file, serde_json::to_string_pretty(&backups)?);
+    }
+    if need_admin {
+        let sh_cmd = format!(
+            "mkdir -p /usr/local/bin && ln -sfn '{}' /usr/local/bin/docker && ln -sfn '{}' /usr/local/bin/docker-compose",
+            docker_shim.display().to_string().replace('\'', "'\\''"),
+            compose_shim.display().to_string().replace('\'', "'\\''"),
+        );
+        let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                &format!("do shell script \"{}\" with administrator privileges", escaped),
+            ])
+            .output();
     }
 
     docker_compat_status()
@@ -121,15 +171,50 @@ pub fn install_docker_compat() -> Result<DockerCompatStatus> {
 
 pub fn uninstall_docker_compat() -> Result<DockerCompatStatus> {
     let bin_dir = shim_bin_dir()?;
+    let backup_file = bin_dir.join("usr_local_backup.json");
+    let backups: HashMap<String, String> = fs::read_to_string(&backup_file)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+
+    let mut restore_cmds: Vec<String> = Vec::new();
     for name in ["docker", "docker-compose"] {
-        let link_path = bin_dir.join(name);
-        if link_path.exists() || link_path.symlink_metadata().is_ok() {
-            let _ = fs::remove_file(&link_path);
+        let sys_path = format!("/usr/local/bin/{}", name);
+        let shim_path = bin_dir.join(name);
+        if fs::read_link(&sys_path).ok().as_deref() == Some(shim_path.as_path()) {
+            if let Some(orig) = backups.get(&sys_path) {
+                let _ = fs::remove_file(&sys_path);
+                if symlink(orig, &sys_path).is_err() {
+                    restore_cmds.push(format!(
+                        "ln -sfn '{}' '{}'",
+                        orig.replace('\'', "'\\''"),
+                        sys_path
+                    ));
+                }
+            } else if fs::remove_file(&sys_path).is_err() {
+                restore_cmds.push(format!("rm -f '{}'", sys_path));
+            }
+        }
+        if shim_path.exists() || shim_path.symlink_metadata().is_ok() {
+            let _ = fs::remove_file(&shim_path);
         }
     }
+    if !restore_cmds.is_empty() {
+        let sh_cmd = restore_cmds.join(" && ");
+        let escaped = sh_cmd.replace('\\', "\\\\").replace('"', "\\\"");
+        let _ = Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                &format!("do shell script \"{}\" with administrator privileges", escaped),
+            ])
+            .output();
+    }
+    let _ = fs::remove_file(&backup_file);
+
     if let Some(home) = dirs::home_dir() {
-        let _ = update_shell_profile(&home.join(".zshrc"), false);
-        let _ = update_shell_profile(&home.join(".bash_profile"), false);
+        for profile in [".zshrc", ".zprofile", ".bash_profile", ".bashrc"] {
+            let _ = update_shell_profile(&home.join(profile), false);
+        }
     }
     docker_compat_status()
 }
@@ -854,7 +939,10 @@ fn parse_docker_run_args(args: &[String]) -> Result<ParsedDockerRun> {
                 i += 1;
             }
             "--network" | "--restart" | "--platform" | "--user" | "-u" | "--entrypoint"
-            | "--hostname" | "-h" | "--memory" | "-m" | "--cpus" | "--env-file"
+            | "--hostname" | "-h" | "--memory" | "-m" | "--cpus" | "--env-file" | "--tmpfs"
+            | "--mount" | "--label" | "-l" | "--add-host" | "--cap-add" | "--cap-drop"
+            | "--ulimit" | "--log-driver" | "--log-opt" | "--health-cmd" | "--shm-size"
+            | "--pid" | "--ipc" | "--pull" | "--stop-signal" | "--stop-timeout"
                 if i + 1 < args.len() =>
             {
                 i += 1;
@@ -1003,7 +1091,18 @@ fn handle_docker_run(args: &[String]) -> Result<i32> {
         phpmyadmin.enabled = true;
         phpmyadmin.port = first_port.unwrap_or_else(|| find_free_port(8080, &reserved));
         matched_service = Some("phpmyadmin");
-    } else if img.contains("php") || img.contains("nginx") || img.contains("apache") || img.contains("httpd") {
+    } else if img.contains("php")
+        || img.contains("nginx")
+        || img.contains("apache")
+        || img.contains("httpd")
+        || mount_host_dir.join("index.php").is_file()
+        || mount_host_dir.join("public/index.php").is_file()
+        || mount_host_dir.join("composer.json").is_file()
+        || mount_host_dir.join("artisan").is_file()
+        || mount_host_dir.join("spark").is_file()
+        || mount_host_dir.join("wp-config.php").is_file()
+        || mount_host_dir.join("app/Config/Paths.php").is_file()
+    {
         php.enabled = true;
         php.port = first_port.unwrap_or_else(|| find_free_port(8000, &reserved));
         matched_service = Some("php");
@@ -1092,14 +1191,32 @@ pub fn handle_docker_cli(invoked_as_compose: bool, args: &[String]) -> Result<i3
         "compose" => handle_compose(&args[1..]),
         "run" => handle_docker_run(&args[1..]),
         "rm" => {
+            let force = args[1..].iter().any(|a| a == "-f" || a == "--force");
             let delete_vol = args[1..].iter().any(|a| a == "-v" || a == "--volumes");
             for target in args[1..].iter().filter(|a| !a.starts_with('-')) {
-                let (proj, svc) = resolve_container_target(target)?;
-                let _ = services::stop_service(&proj.id, &svc);
-                if target == &proj.id || target == &proj.name {
-                    let _ = remove_project(&proj.id, delete_vol);
+                match resolve_container_target(target) {
+                    Ok((proj, svc)) => {
+                        let _ = services::stop_service(&proj.id, &svc);
+                        if target == &proj.id
+                            || target == &proj.name
+                            || slugify(target) == proj.id
+                        {
+                            let _ = remove_project(&proj.id, delete_vol);
+                        }
+                        println!("{}", target);
+                    }
+                    Err(e) => {
+                        if !force {
+                            return Err(e);
+                        }
+                    }
                 }
-                println!("{}", target);
+            }
+            Ok(0)
+        }
+        "rmi" => {
+            for target in args[1..].iter().filter(|a| !a.starts_with('-')) {
+                println!("Untagged: {} (LiteBox native runtime)", target);
             }
             Ok(0)
         }
@@ -1427,5 +1544,28 @@ mod tests {
         assert!(p2.remove_after);
         assert_eq!(p2.image, "composer");
         assert_eq!(p2.cmd, vec!["install", "--no-dev"]);
+
+        let tmpfs_case: Vec<String> = vec![
+            "--name=nirvana_v1-beta",
+            "-d",
+            "--rm",
+            "--tmpfs",
+            "/tmp",
+            "--tmpfs",
+            "/var/log/writable/cache:uid=0,gid=0,mode=1777",
+            "-p",
+            "80:80",
+            "-v",
+            "/tmp:/www/public/",
+            "harbor.example.com/app/website:latest",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let p3 = parse_docker_run_args(&tmpfs_case).unwrap();
+        assert!(p3.detached);
+        assert_eq!(p3.name.as_deref(), Some("nirvana_v1-beta"));
+        assert_eq!(p3.ports, vec![(80, 80)]);
+        assert_eq!(p3.image, "harbor.example.com/app/website:latest");
     }
 }
