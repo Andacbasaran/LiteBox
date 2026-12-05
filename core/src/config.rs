@@ -46,6 +46,10 @@ pub struct MysqlConfig {
     pub buffer_pool_size: String,
     #[serde(default = "default_db_name")]
     pub database: String,
+    #[serde(default)]
+    pub datadir: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 fn default_mysql_buffer_pool() -> String {
@@ -63,6 +67,8 @@ impl Default for MysqlConfig {
             port: 3306,
             buffer_pool_size: default_mysql_buffer_pool(),
             database: default_db_name(),
+            datadir: None,
+            version: None,
         }
     }
 }

@@ -4,8 +4,8 @@ use crate::config::{
     routes_path, slugify, ProjectConfig, WorkerConfig,
 };
 use crate::detect::{
-    detect_mailpit, detect_mysql, detect_postgres, detect_redis, find_mysql_client,
-    find_mysqldump, find_postgres_bin_dir, homebrew_prefix, resolve_php_binary,
+    detect_mailpit, detect_postgres, detect_redis, find_mysql_client, find_mysqldump,
+    find_postgres_bin_dir, homebrew_prefix, resolve_mysql_binary, resolve_php_binary,
 };
 use crate::metrics::{
     dir_size_mb_cached, is_pid_alive, is_port_busy, pid_matches_service_live, port_owner,
@@ -730,21 +730,28 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
         );
     }
 
-    let mysql_info = detect_mysql();
-    if !mysql_info.installed {
-        bail!("MySQL is not installed. Install it via Homebrew (brew install mysql).");
-    }
-    let mysqld_bin = PathBuf::from(&mysql_info.path);
+    let mysqld_bin = resolve_mysql_binary(project.mysql.version.as_deref()).ok_or_else(|| {
+        anyhow::anyhow!("MySQL is not installed. Install it via Homebrew (brew install mysql).")
+    })?;
     let lfile = log_file(&dirs.logs_dir, "mysql");
     let sock_path = dirs.mysql_dir.join("mysql.sock");
     let my_cnf = dirs.mysql_dir.join("my.cnf");
+    let data_dir = project
+        .mysql
+        .datadir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dirs.mysql_data.clone());
+    fs::create_dir_all(&data_dir)?;
 
     let initialized =
-        dirs.mysql_data.join("mysql").exists() || dirs.mysql_data.join("ibdata1").exists();
+        data_dir.join("mysql").exists() || data_dir.join("ibdata1").exists();
     if !initialized {
         let init_out = Command::new(&mysqld_bin)
             .arg("--initialize-insecure")
-            .arg(format!("--datadir={}", dirs.mysql_data.display()))
+            .arg(format!("--datadir={}", data_dir.display()))
             .arg(format!("--log-error={}", lfile.display()))
             .output()
             .context("Failed to initialize MySQL datadir")?;
@@ -778,7 +785,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          table_open_cache=128\n\
          tmp_table_size=16M\n\
          max_heap_table_size=16M\n",
-        dirs.mysql_data.display(),
+        data_dir.display(),
         sock_path.display(),
         pfile.display(),
         lfile.display(),

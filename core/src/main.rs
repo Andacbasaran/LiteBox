@@ -471,11 +471,19 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 slugify(&id)
             };
-            let existing_workers = load_registry()
+            let existing_proj = load_registry()
                 .ok()
-                .and_then(|r| r.projects.into_iter().find(|p| p.id == project_id))
-                .map(|p| p.workers)
+                .and_then(|r| r.projects.into_iter().find(|p| p.id == project_id));
+            let existing_workers = existing_proj
+                .as_ref()
+                .map(|p| p.workers.clone())
                 .unwrap_or_default();
+            let existing_mysql_datadir = existing_proj
+                .as_ref()
+                .and_then(|p| p.mysql.datadir.clone());
+            let existing_mysql_version = existing_proj
+                .as_ref()
+                .and_then(|p| p.mysql.version.clone());
             let workers: Vec<WorkerConfig> = if let Some(ref raw_w) = workers_json {
                 serde_json::from_str(raw_w).unwrap_or(existing_workers)
             } else {
@@ -502,6 +510,8 @@ fn run(cli: Cli) -> Result<()> {
                     port: mysql_port,
                     buffer_pool_size: mysql_buffer_pool,
                     database: mysql_db,
+                    datadir: existing_mysql_datadir,
+                    version: existing_mysql_version,
                 },
                 postgres: PostgresConfig {
                     enabled: postgres,

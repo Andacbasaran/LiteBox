@@ -116,6 +116,49 @@ fn extract_env(svc: &Value) -> HashMap<String, String> {
     map
 }
 
+fn extract_mysql_version(image: &str) -> Option<String> {
+    let lower = image.to_ascii_lowercase();
+    if lower.contains("mariadb") {
+        return Some("mariadb".to_string());
+    }
+    if lower.contains(":8.0") || lower.contains("mysql@8.0") {
+        return Some("8.0".to_string());
+    }
+    if lower.contains(":8.4") || lower.contains("mysql@8.4") {
+        return Some("8.4".to_string());
+    }
+    None
+}
+
+fn extract_mysql_bind_datadir(svc: &Value, project_dir: &Path) -> Option<String> {
+    let seq = svc.get("volumes").and_then(|v| v.as_sequence())?;
+    for item in seq {
+        let s = item.as_str()?;
+        let (host, container) = s.split_once(':')?;
+        let container_clean = container.split(':').next().unwrap_or(container).trim();
+        let is_mysql_target = container_clean == "/var/lib/mysql"
+            || container_clean == "/bitnami/mysql/data"
+            || container_clean.ends_with("/mysql/data");
+        if !is_mysql_target {
+            continue;
+        }
+        let host_trimmed = host.trim();
+        // Skip named Docker volumes (no path separator and doesn't start with '.')
+        if !host_trimmed.contains('/') && !host_trimmed.starts_with('.') {
+            continue;
+        }
+        let resolved = if host_trimmed.starts_with('/') {
+            PathBuf::from(host_trimmed)
+        } else {
+            project_dir.join(host_trimmed)
+        };
+        if resolved.is_dir() {
+            return Some(resolved.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
 fn extract_php_version(image: &str) -> String {
     // e.g. "php:8.3-fpm", "laravelsail/php83-composer", "serversideup/php:8.2-fpm"
     let lower = image.to_ascii_lowercase();
@@ -158,7 +201,8 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
     };
 
     let reg = load_registry().unwrap_or_default();
-    let mut reserved = collect_registered_ports(&reg, None);
+    let proj_slug = slugify(&project_name);
+    let mut reserved = collect_registered_ports(&reg, Some(&proj_slug));
 
     let mut php = PhpConfig {
         enabled: false,
@@ -188,6 +232,8 @@ pub fn parse_compose_project(path: &Path) -> Result<ProjectConfig> {
             let preferred = ports.first().copied().unwrap_or(3306);
             mysql.port = find_free_port(preferred, &reserved);
             reserved.insert(mysql.port);
+            mysql.version = extract_mysql_version(&image);
+            mysql.datadir = extract_mysql_bind_datadir(svc_val, &project_dir);
             if let Some(db) = env.get("MYSQL_DATABASE").or_else(|| env.get("MARIADB_DATABASE")) {
                 if !db.is_empty() && !db.starts_with('$') {
                     mysql.database = db.clone();

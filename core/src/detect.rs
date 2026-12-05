@@ -163,6 +163,35 @@ pub fn resolve_php_binary(requested_version: &str) -> Option<PathBuf> {
         })
 }
 
+pub fn resolve_mysql_binary(requested_version: Option<&str>) -> Option<PathBuf> {
+    let prefix = homebrew_prefix();
+    if let Some(ver) = requested_version {
+        let v = ver.trim();
+        if v == "8.0" || v.starts_with("8.0.") {
+            let p = prefix.join("opt/mysql@8.0/bin/mysqld");
+            if p.exists() {
+                return Some(p);
+            }
+        } else if v == "8.4" || v.starts_with("8.4.") {
+            let p = prefix.join("opt/mysql@8.4/bin/mysqld");
+            if p.exists() {
+                return Some(p);
+            }
+        } else if v.eq_ignore_ascii_case("mariadb") {
+            let p = prefix.join("opt/mariadb/bin/mariadbd");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+    }
+    let info = detect_mysql();
+    if info.installed && !info.path.is_empty() {
+        Some(PathBuf::from(info.path))
+    } else {
+        None
+    }
+}
+
 pub fn detect_mysql() -> BinaryInfo {
     let prefix = homebrew_prefix();
     let candidates = [
@@ -397,6 +426,8 @@ pub fn install_formula(formula: &str) -> Result<String> {
         "php@8.1",
         "mysql",
         "mysql@8.4",
+        "mysql@8.0",
+        "mariadb",
         "postgresql@16",
         "postgresql@17",
         "postgresql",

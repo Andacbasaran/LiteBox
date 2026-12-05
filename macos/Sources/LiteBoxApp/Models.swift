@@ -26,6 +26,8 @@ struct MysqlConfig: Codable, Sendable, Hashable {
     var port: Int
     var buffer_pool_size: String
     var database: String
+    var datadir: String?
+    var version: String?
 }
 
 struct PostgresConfig: Codable, Sendable, Hashable {
