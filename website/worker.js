@@ -1,8 +1,11 @@
 import INDEX_HTML from "./index.html";
 import FAVICON_SVG from "./favicon.svg";
 import UI_DASHBOARD_SVG from "./assets/ui-dashboard.svg";
+import UI_DASHBOARD_EN_SVG from "./assets/ui-dashboard-en.svg";
 import UI_MIGRATION_SVG from "./assets/ui-migration-wizard.svg";
+import UI_MIGRATION_EN_SVG from "./assets/ui-migration-wizard-en.svg";
 import MIGRATION_ARCH_SVG from "./assets/migration-architecture.svg";
+import MIGRATION_ARCH_EN_SVG from "./assets/migration-architecture-en.svg";
 
 const SITE_ORIGIN = "https://litebox.andacbasaran.com";
 const GITHUB_REPO = "Andacbasaran/LiteBox";
@@ -98,8 +101,11 @@ export default {
 
     const svgAssets = {
       "/assets/ui-dashboard.svg": UI_DASHBOARD_SVG,
+      "/assets/ui-dashboard-en.svg": UI_DASHBOARD_EN_SVG,
       "/assets/ui-migration-wizard.svg": UI_MIGRATION_SVG,
+      "/assets/ui-migration-wizard-en.svg": UI_MIGRATION_EN_SVG,
       "/assets/migration-architecture.svg": MIGRATION_ARCH_SVG,
+      "/assets/migration-architecture-en.svg": MIGRATION_ARCH_EN_SVG,
     };
     if (svgAssets[path]) {
       return new Response(svgAssets[path], {

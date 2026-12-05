@@ -1164,7 +1164,7 @@
 
       <div class="showcase-stack">
         <figure class="visual-card">
-          <img src="./assets/migration-architecture.svg" alt="Docker / OrbStack to LiteBox 4-step migration pipeline" loading="lazy" />
+          <img src="./assets/migration-architecture.svg" data-src-tr="./assets/migration-architecture.svg" data-src-en="./assets/migration-architecture-en.svg" alt="Docker / OrbStack to LiteBox 4-step migration pipeline" loading="lazy" />
           <figcaption class="visual-meta">
             <h3 data-i18n="sc_arch_t">4 Adımlı Çakışmasız Taşıma Mimarisi</h3>
             <p data-i18n="sc_arch_p">LiteBox önce konteynerleri ve portları haritalar, canlı SQL yedeğini alır, .env dosyasını 127.0.0.1'e uyarlar, VM kapandıktan sonra portların gerçekten boşalmasını bekler ve servisleri native başlatır.</p>
@@ -1173,14 +1173,14 @@
 
         <div class="showcase-grid">
           <figure class="visual-card">
-            <img src="./assets/ui-dashboard.svg" alt="LiteBox macOS Native SwiftUI Dashboard" loading="lazy" />
+            <img src="./assets/ui-dashboard.svg" data-src-tr="./assets/ui-dashboard.svg" data-src-en="./assets/ui-dashboard-en.svg" alt="LiteBox macOS Native SwiftUI Dashboard" loading="lazy" />
             <figcaption class="visual-meta">
               <h3 data-i18n="sc_ui_t">Native SwiftUI Proje Detayı &amp; Canlı Bellek</h3>
               <p data-i18n="sc_ui_p">Servis başına RSS/CPU/uptime takibi, 4 iş parçacıklı PHP motoru, sekmeli günlük arama, SQL yedekleme ve canlı Swift Charts bellek grafiği.</p>
             </figcaption>
           </figure>
           <figure class="visual-card">
-            <img src="./assets/ui-migration-wizard.svg" alt="LiteBox Docker and OrbStack Live Migration Wizard" loading="lazy" />
+            <img src="./assets/ui-migration-wizard.svg" data-src-tr="./assets/ui-migration-wizard.svg" data-src-en="./assets/ui-migration-wizard-en.svg" alt="LiteBox Docker and OrbStack Live Migration Wizard" loading="lazy" />
             <figcaption class="visual-meta">
               <h3 data-i18n="sc_wiz_t">Canlı Docker / OrbStack Aktarım Sihirbazı</h3>
               <p data-i18n="sc_wiz_p">Port 80 dahil tüm host portlarını korur, çakışma varsa otomatik yeniden eşler, MYSQL_USER şifrelerini senkronize eder ve proje dizinine 0 ekstra dosya bırakır.</p>
@@ -1514,6 +1514,9 @@
         if (!t[k]) return;
         if (k === "hero_title") el.innerHTML = t[k];
         else el.textContent = t[k];
+      });
+      document.querySelectorAll("img[data-src-tr][data-src-en]").forEach((img) => {
+        img.src = lang === "en" ? img.getAttribute("data-src-en") : img.getAttribute("data-src-tr");
       });
       renderDemo();
     }

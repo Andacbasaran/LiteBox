@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" width="1200" height="360" fill="none">
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display", "Segoe UI", sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="360" rx="14" fill="#09090B" stroke="#27272A"/>
+  <text x="36" y="42" class="mono" font-size="11.5" font-weight="700" fill="#10B981" letter-spacing="1">ZERO-FRICTION MIGRATION PIPELINE</text>
+  <text x="36" y="70" class="sans" font-size="20" font-weight="700" fill="#FAFAFA">Docker / OrbStack → LiteBox Migration Architecture (Zero Port Collisions)</text>
+
+  <!-- Step 1 -->
+  <rect x="36" y="102" width="252" height="222" rx="10" fill="#141417" stroke="#27272A"/>
+  <rect x="54" y="120" width="28" height="24" rx="6" fill="#2563EB" fill-opacity="0.18" stroke="#3B82F6" stroke-opacity="0.35"/>
+  <text x="64" y="136" class="mono" font-size="12" font-weight="700" fill="#60A5FA">1</text>
+  <text x="92" y="137" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">Scan &amp; Map</text>
+  <text x="54" y="168" class="mono" font-size="11" fill="#34D399">litebox scan-docker</text>
+  <text x="54" y="196" class="sans" font-size="12" fill="#A1A1AA">• Compose &amp; network grouping</text>
+  <text x="54" y="218" class="sans" font-size="12" fill="#A1A1AA">• nginx + php-fpm port pairing</text>
+  <text x="54" y="240" class="sans" font-size="12" fill="#A1A1AA">• Conflict-free port allocation</text>
+  <text x="54" y="262" class="sans" font-size="12" fill="#A1A1AA">• Reads DB user &amp; credentials</text>
+  <text x="54" y="302" class="mono" font-size="10.5" fill="#71717A">Docker / OrbStack still live</text>
+
+  <!-- Arrow 1 -->
+  <path d="M296 213 H320 M314 207 L320 213 L314 219" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 2 -->
+  <rect x="328" y="102" width="252" height="222" rx="10" fill="#141417" stroke="#27272A"/>
+  <rect x="346" y="120" width="28" height="24" rx="6" fill="#6366F1" fill-opacity="0.18" stroke="#6366F1" stroke-opacity="0.35"/>
+  <text x="356" y="136" class="mono" font-size="12" font-weight="700" fill="#818CF8">2</text>
+  <text x="384" y="137" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">Dump &amp; .env</text>
+  <text x="346" y="168" class="mono" font-size="11" fill="#818CF8">mysqldump / pg_dump</text>
+  <text x="346" y="196" class="sans" font-size="12" fill="#A1A1AA">• Exports live SQL databases</text>
+  <text x="346" y="218" class="sans" font-size="12" fill="#A1A1AA">• MariaDB 11+ auto-fallback</text>
+  <text x="346" y="240" class="sans" font-size="12" fill="#A1A1AA">• Rewrites .env → 127.0.0.1</text>
+  <text x="346" y="262" class="sans" font-size="12" fill="#A1A1AA">• 0 extra files in project repo</text>
+  <text x="346" y="302" class="mono" font-size="10.5" fill="#71717A">Backups saved in ~/.litebox</text>
+
+  <!-- Arrow 2 -->
+  <path d="M588 213 H612 M606 207 L612 213 L606 219" stroke="#52525B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 3 -->
+  <rect x="620" y="102" width="252" height="222" rx="10" fill="#141417" stroke="#27272A"/>
+  <rect x="638" y="120" width="28" height="24" rx="6" fill="#F59E0B" fill-opacity="0.18" stroke="#F59E0B" stroke-opacity="0.35"/>
+  <text x="648" y="136" class="mono" font-size="12" font-weight="700" fill="#FBBF24">3</text>
+  <text x="676" y="137" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">Quit VM &amp; Wait</text>
+  <text x="638" y="168" class="mono" font-size="11" fill="#FBBF24">wait_for_ports_free()</text>
+  <text x="638" y="196" class="sans" font-size="12" fill="#A1A1AA">• Stops containers gracefully</text>
+  <text x="638" y="218" class="sans" font-size="12" fill="#A1A1AA">• Quits Docker / OrbStack VM</text>
+  <text x="638" y="240" class="sans" font-size="12" fill="#A1A1AA">• Polls TCP ports until free</text>
+  <text x="638" y="262" class="sans" font-size="12" fill="#A1A1AA">• Auto-installs missing brew bin</text>
+  <text x="638" y="302" class="mono" font-size="10.5" fill="#71717A">Frees 2–4 GB of VM memory</text>
+
+  <!-- Arrow 3 -->
+  <path d="M880 213 H904 M898 207 L904 213 L898 219" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 4 -->
+  <rect x="912" y="102" width="252" height="222" rx="10" fill="#059669" fill-opacity="0.10" stroke="#10B981" stroke-opacity="0.4"/>
+  <rect x="930" y="120" width="28" height="24" rx="6" fill="#10B981" fill-opacity="0.22" stroke="#10B981" stroke-opacity="0.45"/>
+  <text x="940" y="136" class="mono" font-size="12" font-weight="700" fill="#34D399">4</text>
+  <text x="968" y="137" class="sans" font-size="14" font-weight="700" fill="#FAFAFA">Launch Native</text>
+  <text x="930" y="168" class="mono" font-size="11" fill="#34D399">0 MB Idle RAM</text>
+  <text x="930" y="196" class="sans" font-size="12" fill="#D4D4D8">• 4-worker PHP + router.php</text>
+  <text x="930" y="218" class="sans" font-size="12" fill="#D4D4D8">• Imports SQL dumps cleanly</text>
+  <text x="930" y="240" class="sans" font-size="12" fill="#D4D4D8">• Syncs MYSQL_USER passwords</text>
+  <text x="930" y="262" class="sans" font-size="12" fill="#D4D4D8">• Ready on exact same ports</text>
+  <text x="930" y="302" class="mono" font-size="10.5" fill="#34D399">&lt; 1s boot · Zero VM</text>
+</svg>

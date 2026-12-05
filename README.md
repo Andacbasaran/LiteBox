@@ -5,7 +5,7 @@
 [Türkçe Dokümantasyon](README.tr.md) · [Live Website](https://litebox.andacbasaran.com/) · [Download macOS (.dmg)](https://github.com/Andacbasaran/LiteBox/releases/latest) · [Changelog](CHANGELOG.md)
 
 <p align="center">
-  <img src="assets/ui-dashboard.svg" alt="LiteBox macOS Native SwiftUI Dashboard" width="100%" />
+  <img src="assets/ui-dashboard-en.svg" alt="LiteBox macOS Native SwiftUI Dashboard" width="100%" />
 </p>
 
 ---
@@ -31,11 +31,11 @@ On macOS, Docker Desktop runs a persistent Linux virtual machine that routinely 
 Switch from Docker Desktop or OrbStack without port collisions, broken `.env` hostnames, or manual SQL dumps:
 
 <p align="center">
-  <img src="assets/migration-architecture.svg" alt="Docker and OrbStack to LiteBox 4-Step Migration Pipeline" width="100%" />
+  <img src="assets/migration-architecture-en.svg" alt="Docker and OrbStack to LiteBox 4-Step Migration Pipeline" width="100%" />
 </p>
 
 <p align="center">
-  <img src="assets/ui-migration-wizard.svg" alt="LiteBox Live Docker and OrbStack Migration Wizard" width="100%" />
+  <img src="assets/ui-migration-wizard-en.svg" alt="LiteBox Live Docker and OrbStack Migration Wizard" width="100%" />
 </p>
 
 - **Exact Port Preservation & Collision Prevention:** Correctly pairs `nginx` + `php-fpm` containers without overwriting host ports (including port `80`), reserves existing LiteBox ports, and only remaps genuine conflicts.
