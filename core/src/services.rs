@@ -520,9 +520,17 @@ require $docroot . '/index.php';
     };
 
     let mut cmd = Command::new(&php_bin);
-    cmd.env("PHP_CLI_SERVER_WORKERS", "4")
+    cmd.env("PHP_CLI_SERVER_WORKERS", "8")
         .arg("-d")
         .arg(format!("memory_limit={}", project.php.memory_limit))
+        .arg("-d")
+        .arg("opcache.enable=1")
+        .arg("-d")
+        .arg("opcache.enable_cli=1")
+        .arg("-d")
+        .arg("opcache.validate_timestamps=1")
+        .arg("-d")
+        .arg("opcache.revalidate_freq=0")
         .arg("-d")
         .arg("display_errors=On")
         .arg("-d")
@@ -774,6 +782,7 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          log-error={}\n\
          port={}\n\
          bind-address={}\n\
+         skip-name-resolve\n\
          sql_mode=NO_ENGINE_SUBSTITUTION\n\
          skip-log-bin\n\
          innodb_flush_log_at_trx_commit=2\n\
@@ -781,10 +790,10 @@ pub fn start_mysql(project: &ProjectConfig) -> Result<u32> {
          performance_schema=OFF\n\
          innodb_buffer_pool_size={}\n\
          innodb_log_buffer_size=4M\n\
-         max_connections=30\n\
-         table_open_cache=128\n\
-         tmp_table_size=16M\n\
-         max_heap_table_size=16M\n",
+         max_connections=100\n\
+         table_open_cache=256\n\
+         tmp_table_size=32M\n\
+         max_heap_table_size=32M\n",
         data_dir.display(),
         sock_path.display(),
         pfile.display(),
