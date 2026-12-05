@@ -1546,7 +1546,7 @@ mod tests {
         assert_eq!(p2.cmd, vec!["install", "--no-dev"]);
 
         let tmpfs_case: Vec<String> = vec![
-            "--name=nirvana_v1-beta",
+            "--name=demo_web-app",
             "-d",
             "--rm",
             "--tmpfs",
@@ -1564,7 +1564,7 @@ mod tests {
         .collect();
         let p3 = parse_docker_run_args(&tmpfs_case).unwrap();
         assert!(p3.detached);
-        assert_eq!(p3.name.as_deref(), Some("nirvana_v1-beta"));
+        assert_eq!(p3.name.as_deref(), Some("demo_web-app"));
         assert_eq!(p3.ports, vec![(80, 80)]);
         assert_eq!(p3.image, "harbor.example.com/app/website:latest");
     }
