@@ -2,6 +2,11 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.7.3] - 2026-12-10
+
+### Fixed
+- **Keep Menu Bar App Running on Window Close:** Added `LiteBoxAppDelegate` (`applicationShouldTerminateAfterLastWindowClosed = false` and `applicationShouldHandleReopen`) so closing the main window with the red close button keeps `LiteBox.app` alive in the macOS menu bar with its live RAM indicator instead of terminating the app.
+
 ## [0.7.2] - 2026-12-10
 
 ### Fixed

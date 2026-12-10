@@ -3,6 +3,7 @@ import AppKit
 
 @main
 struct LiteBoxApp: App {
+    @NSApplicationDelegateAdaptor(LiteBoxAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
     @StateObject private var updater = UpdateManager()
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon: Bool = true
@@ -75,6 +76,23 @@ struct LiteBoxApp: App {
                 .environmentObject(appState)
                 .environmentObject(updater)
         }
+    }
+}
+
+final class LiteBoxAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            for window in sender.windows where window.identifier?.rawValue == "main" || window.title == "LiteBox" {
+                window.makeKeyAndOrderFront(nil)
+                sender.activate(ignoringOtherApps: true)
+                return false
+            }
+        }
+        return true
     }
 }
 
