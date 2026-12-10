@@ -2,6 +2,11 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.7.2] - 2026-12-10
+
+### Fixed
+- **macOS Menu Bar Live RAM Display:** Isolated the `MenuBarExtra` label into a dedicated `@ObservedObject` view (`MenuBarLabel`) and rendered the icon + live RAM readout (`0 MB` when idle) as a cached Retina template `NSImage`, ensuring macOS reliably displays the live memory usage in the top menu bar even when the main window is closed and running in the background.
+
 ## [0.7.1] - 2026-12-05
 
 ### Added

@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @main
 struct LiteBoxApp: App {
@@ -65,10 +66,7 @@ struct LiteBoxApp: App {
                 .environmentObject(appState)
                 .environmentObject(updater)
         } label: {
-            Image(systemName: appState.globalStatus.running_projects > 0 ? "shippingbox.fill" : "shippingbox")
-            if appState.globalStatus.total_ram_mb > 0 {
-                Text(formatMB(appState.globalStatus.total_ram_mb))
-            }
+            MenuBarLabel(appState: appState)
         }
         .menuBarExtraStyle(.window)
 
@@ -77,5 +75,62 @@ struct LiteBoxApp: App {
                 .environmentObject(appState)
                 .environmentObject(updater)
         }
+    }
+}
+
+/// Isolated MenuBarExtra label that observes `AppState` directly and renders
+/// the icon + live RAM badge into a template `NSImage` so macOS reliably
+/// displays both the icon and the RAM readout (including while backgrounded).
+struct MenuBarLabel: View {
+    @ObservedObject var appState: AppState
+
+    private var symbolName: String {
+        appState.globalStatus.running_projects > 0 ? "shippingbox.fill" : "shippingbox"
+    }
+
+    private var ramText: String {
+        formatMB(appState.globalStatus.total_ram_mb)
+    }
+
+    var body: some View {
+        if let rendered = MenuBarLabelRenderer.image(symbol: symbolName, text: ramText) {
+            Image(nsImage: rendered)
+        } else {
+            Image(systemName: symbolName)
+        }
+    }
+}
+
+@MainActor
+enum MenuBarLabelRenderer {
+    private static var lastKey: String?
+    private static var lastImage: NSImage?
+
+    static func image(symbol: String, text: String, scale: CGFloat? = nil) -> NSImage? {
+        let backingScale = scale ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let key = "\(symbol)|\(text)|\(backingScale)"
+        if key == lastKey, let cached = lastImage {
+            return cached
+        }
+
+        let content = HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+            Text(text)
+                .font(.system(size: 12, weight: .medium).monospacedDigit())
+        }
+        .foregroundStyle(.black)
+        .fixedSize()
+        .padding(.horizontal, 2)
+        .frame(height: 18)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = backingScale
+        guard let nsImage = renderer.nsImage else { return nil }
+        nsImage.isTemplate = true
+
+        lastKey = key
+        lastImage = nsImage
+        return nsImage
     }
 }

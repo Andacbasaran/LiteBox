@@ -56,4 +56,20 @@ final class LiteBoxAppTests: XCTestCase {
         XCTAssertEqual(pg.version, "16")
         XCTAssertEqual(pg.password, "secret")
     }
+
+    @MainActor
+    func testMenuBarLabelRendererIncludesTextAndTemplateFlag() {
+        let img1 = MenuBarLabelRenderer.image(symbol: "shippingbox.fill", text: "15 MB", scale: 2.0)
+        XCTAssertNotNil(img1)
+        guard let img1 else { return }
+        XCTAssertTrue(img1.isTemplate)
+        XCTAssertGreaterThan(img1.size.width, img1.size.height)
+
+        let cached = MenuBarLabelRenderer.image(symbol: "shippingbox.fill", text: "15 MB", scale: 2.0)
+        XCTAssertTrue(cached === img1)
+
+        let img2 = MenuBarLabelRenderer.image(symbol: "shippingbox", text: "0 MB", scale: 2.0)
+        XCTAssertNotNil(img2)
+        XCTAssertFalse(img2 === img1)
+    }
 }
