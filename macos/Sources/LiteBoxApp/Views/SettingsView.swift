@@ -17,7 +17,7 @@ struct SettingsView: View {
                 .tabItem { Label(L10n.t("Hakkında", en: "About"), systemImage: "info.circle") }
         }
         .id(appLanguage)
-        .frame(width: 540, height: 450)
+        .frame(width: 540, height: 545)
     }
 }
 
@@ -58,7 +58,9 @@ private struct SettingsToggleRow: View {
 private struct GeneralSettingsTab: View {
     @AppStorage("autoSleepEnabled") private var autoSleepEnabled = false
     @AppStorage("stopServicesOnQuit") private var stopServicesOnQuit = false
-    @AppStorage("showMenuBarIcon") private var showMenuBarIcon = true
+    @AppStorage(WindowCloseBehavior.menuBarStorageKey) private var showMenuBarIcon = true
+    @AppStorage(WindowCloseBehavior.startInBackgroundStorageKey) private var startInBackground = false
+    @AppStorage(WindowCloseBehavior.storageKey) private var windowCloseBehaviorRaw: String = WindowCloseBehavior.hideToMenuBar.rawValue
     @AppStorage(L10n.storageKey) private var appLanguage: String = AppLanguage.system.rawValue
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError: String?
@@ -118,12 +120,70 @@ private struct GeneralSettingsTab: View {
                 }
 
                 SettingsToggleRow(
+                    title: L10n.t("Açılışta menü çubuğunda başlat", en: "Start hidden in menu bar"),
+                    subtitle: L10n.t("Uygulama açıldığında pencere göstermez, üst menü çubuğunda başlar.", en: "Launch silently in the menu bar without opening the main window."),
+                    symbol: "eye.slash",
+                    tint: .teal,
+                    isOn: Binding(
+                        get: { startInBackground },
+                        set: { enabled in
+                            startInBackground = enabled
+                            if enabled && !showMenuBarIcon {
+                                showMenuBarIcon = true
+                            }
+                        }
+                    )
+                )
+
+                SettingsToggleRow(
                     title: L10n.t("Üst menü çubuğunda göster", en: "Show menu bar icon"),
                     subtitle: L10n.t("Hızlı başlat/durdur ve canlı bellek göstergesi.", en: "Quick start/stop and live memory indicator."),
                     symbol: "menubar.rectangle",
                     tint: .blue,
-                    isOn: $showMenuBarIcon
+                    isOn: Binding(
+                        get: { showMenuBarIcon },
+                        set: { enabled in
+                            showMenuBarIcon = enabled
+                            if !enabled {
+                                if selectedCloseBehavior == .hideToMenuBar {
+                                    windowCloseBehaviorRaw = WindowCloseBehavior.quitApp.rawValue
+                                }
+                                if startInBackground {
+                                    startInBackground = false
+                                }
+                            }
+                        }
+                    )
                 )
+
+                HStack(spacing: 12) {
+                    IconTile(symbol: "xmark.square", tint: .orange, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("Pencere kapatıldığında (×)", en: "When closing the window (×)"))
+                            .font(.body)
+                        Text(selectedCloseBehavior.caption)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 12)
+                    Picker("", selection: Binding(
+                        get: { selectedCloseBehavior },
+                        set: { next in
+                            windowCloseBehaviorRaw = next.rawValue
+                            if next == .hideToMenuBar && !showMenuBarIcon {
+                                showMenuBarIcon = true
+                            }
+                        }
+                    )) {
+                        ForEach(WindowCloseBehavior.allCases) { behavior in
+                            Text(behavior.title).tag(behavior)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 175)
+                }
+                .padding(.vertical, 2)
 
                 SettingsToggleRow(
                     title: L10n.t("Kapatılırken servisleri durdur", en: "Stop services on quit"),
@@ -188,6 +248,10 @@ private struct GeneralSettingsTab: View {
                 ramProfile = p
             }
         }
+    }
+
+    private var selectedCloseBehavior: WindowCloseBehavior {
+        WindowCloseBehavior(rawValue: windowCloseBehaviorRaw) ?? .hideToMenuBar
     }
 
     private var ramProfileCaption: String {
@@ -296,11 +360,11 @@ private struct NetworkAndDockerTab: View {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
-                        Text("Köprü eski sürümde (.test yönlendirmesi için güncelleyin).")
+                        Text(L10n.t("Köprü eski sürümde (.test yönlendirmesi için güncelleyin).", en: "Bridge is outdated (update for .test routing)."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
-                        Button("Güncelle") {
+                        Button(L10n.t("Güncelle", en: "Update")) {
                             port80Busy = true
                             Task {
                                 do {
@@ -539,24 +603,70 @@ private struct UpdatesAndDataTab: View {
 
     var body: some View {
         Form {
-            Section("Uygulama Güncellemeleri") {
+            Section(L10n.t("Uygulama Güncellemeleri", en: "App Updates")) {
                 SettingsToggleRow(
-                    title: "Otomatik güncelleme denetimi",
-                    subtitle: "Yeni sürümler yayınlandığında açılışta haber verir.",
+                    title: L10n.t("Otomatik güncelleme denetimi", en: "Automatic update checks"),
+                    subtitle: L10n.t("Arka planda periyodik olarak yeni sürümleri kontrol eder.", en: "Periodically checks for new releases in the background."),
                     symbol: "sparkles",
                     tint: .blue,
                     isOn: $updater.autoCheckUpdates
                 )
 
+                SettingsToggleRow(
+                    title: L10n.t("Yeni sürümde pencereyle bildir", en: "Show popup when update is available"),
+                    subtitle: L10n.t("Uygulamada olmasanız bile güncelleme notlarıyla bildirim penceresi açar.", en: "Shows a release notes popup even while LiteBox is in the background."),
+                    symbol: "bell.badge",
+                    tint: .indigo,
+                    isOn: $updater.showUpdatePopup,
+                    isDisabled: !updater.autoCheckUpdates
+                )
+
+                HStack(spacing: 12) {
+                    IconTile(symbol: "clock.arrow.circlepath", tint: .teal, size: 26)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.t("Denetim sıklığı", en: "Check frequency"))
+                            .font(.body)
+                        Text(L10n.t("Uykudan uyanınca ve seçilen aralıkla otomatik kontrol edilir.", en: "Checks automatically on wake and at the selected interval."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Picker("", selection: $updater.updateCheckIntervalHours) {
+                        ForEach(UpdateCheckInterval.allCases) { interval in
+                            Text(interval.title).tag(interval.rawValue)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                    .disabled(!updater.autoCheckUpdates)
+                }
+                .padding(.vertical, 2)
+
+                if !updater.skippedUpdateVersion.isEmpty {
+                    HStack {
+                        Text(L10n.t("Atlanan sürüm: v\(updater.skippedUpdateVersion)", en: "Skipped version: v\(updater.skippedUpdateVersion)"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L10n.t("Sıfırla", en: "Reset")) {
+                            updater.clearSkippedVersion()
+                        }
+                        .controlSize(.small)
+                    }
+                }
+
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Mevcut sürüm")
+                        Text(L10n.t("Mevcut sürüm", en: "Current version"))
                         Text("v\(updater.currentVersion)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button(updater.isChecking ? "Denetleniyor…" : "Şimdi Denetle") {
+                    Button(updater.isChecking
+                           ? L10n.t("Denetleniyor…", en: "Checking…")
+                           : L10n.t("Şimdi Denetle", en: "Check Now")) {
                         Task { await updater.checkForUpdates(silent: false) }
                     }
                     .controlSize(.small)
@@ -565,11 +675,21 @@ private struct UpdatesAndDataTab: View {
 
                 if let update = updater.availableUpdate {
                     HStack {
-                        Label("Yeni sürüm hazır: v\(update.version)", systemImage: "arrow.down.circle.fill")
+                        Label(
+                            L10n.t("Yeni sürüm hazır: v\(update.version)", en: "New version ready: v\(update.version)"),
+                            systemImage: "arrow.down.circle.fill"
+                        )
                             .font(.callout.weight(.medium))
                             .foregroundStyle(.green)
                         Spacer()
-                        Button(updater.isInstalling ? "Güncelleniyor…" : "Güncelle") {
+                        Button(L10n.t("Notları Gör", en: "Release Notes")) {
+                            updater.presentUpdatePrompt()
+                        }
+                        .controlSize(.small)
+                        .disabled(updater.isInstalling)
+                        Button(updater.isInstalling
+                               ? L10n.t("Güncelleniyor…", en: "Updating…")
+                               : L10n.t("Güncelle", en: "Update")) {
                             Task { await updater.installAvailableUpdate() }
                         }
                         .buttonStyle(.borderedProminent)
@@ -588,16 +708,16 @@ private struct UpdatesAndDataTab: View {
                 }
             }
 
-            Section("Depolama ve CLI") {
+            Section(L10n.t("Depolama ve CLI", en: "Storage & CLI")) {
                 HStack {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Proje verileri")
+                        Text(L10n.t("Proje verileri", en: "Project data"))
                         Text("~/.litebox")
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Finder'da Göster") {
+                    Button(L10n.t("Finder'da Göster", en: "Show in Finder")) {
                         let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".litebox")
                         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
                         NSWorkspace.shared.open(dir)
@@ -606,9 +726,10 @@ private struct UpdatesAndDataTab: View {
                 }
 
                 HStack {
-                    Text("Komut satırı aracı")
+                    Text(L10n.t("Komut satırı aracı", en: "Command-line tool"))
                     Spacer()
-                    Text(CoreBridge.shared.resolveBinaryURL()?.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") ?? "Bulunamadı")
+                    Text(CoreBridge.shared.resolveBinaryURL()?.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+                         ?? L10n.t("Bulunamadı", en: "Not found"))
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -635,20 +756,23 @@ struct AboutView: View {
                 .frame(width: 84, height: 84)
             Text("LiteBox")
                 .font(.title2.weight(.semibold))
-            Text("Sürüm \(version)")
+            Text(L10n.t("Sürüm \(version)", en: "Version \(version)"))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(.secondary)
-            Text("Mac için sanal makinesiz, ultra hafif geliştirme ortamı.")
+            Text(L10n.t(
+                "Mac için sanal makinesiz, ultra hafif geliştirme ortamı.",
+                en: "Zero-VM, ultra-lightweight local development environment for Mac."
+            ))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 2)
             HStack(spacing: 16) {
-                Link("Web Sitesi", destination: URL(string: "https://litebox.andacbasaran.com")!)
+                Link(L10n.t("Web Sitesi", en: "Website"), destination: URL(string: "https://litebox.andacbasaran.com")!)
                 Link("GitHub", destination: URL(string: "https://github.com/Andacbasaran/LiteBox")!)
             }
             .padding(.top, 6)
-            Text("© 2026 Andaç Başaran · MIT Lisansı")
+            Text(L10n.t("© 2026 Andaç Başaran · MIT Lisansı", en: "© 2026 Andaç Başaran · MIT License"))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.top, 8)

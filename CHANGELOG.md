@@ -2,6 +2,17 @@
 
 All notable changes to **LiteBox** will be documented in this file.
 
+## [0.7.4] - 2026-12-13
+
+### Added
+- **Configurable Window Close Behavior (`×`) & Dock Hiding:** Choose what happens when closing the LiteBox window in **Settings → General**: **Hide to menu bar** (default — removes the Dock icon & indicator dot via `.accessory` activation policy while keeping the menu bar & Auto-Sleep alive), **Quit application**, or **Keep in Dock**, with automatic safeguards when the menu bar icon is disabled.
+- **Start Hidden in Menu Bar (`startInBackground`):** Optional silent launch setting in **Settings → General** so LiteBox starts directly in the menu bar without opening the main window on login/launch.
+- **Automatic Background Update Checker & Release Notes Popup:** Periodic background update checks (configurable `1h / 4h / 12h / Daily`, plus automatic wake checks) with a floating native macOS update popup displaying Markdown release notes, live install progress, **Install & Relaunch**, **Remind Me Later (24h)**, and **Skip This Version**.
+- **Dock Context Menu & Menu Bar Settings Shortcut:** Right-click the Dock icon for quick project switching, **New Project…**, and **Stop All Services**, plus a direct Settings gear button in the Menu Bar popover.
+
+### Improved
+- **Full EN/TR Localization Coverage:** Localized all remaining hardcoded strings across `MenuBarView`, `SettingsView` (Updates & About tabs), and `UpdateManager`, and added a dynamic Quit tooltip warning when *Stop services on quit* will stop running projects.
+
 ## [0.7.3] - 2026-12-10
 
 ### Fixed

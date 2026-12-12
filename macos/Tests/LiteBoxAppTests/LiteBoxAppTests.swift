@@ -72,4 +72,107 @@ final class LiteBoxAppTests: XCTestCase {
         XCTAssertNotNil(img2)
         XCTAssertFalse(img2 === img1)
     }
+
+    func testWindowCloseBehaviorDefaultsAndFallback() {
+        let suiteName = "com.abasaran.litebox.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Default is hideToMenuBar when menu bar icon is enabled (default true)
+        XCTAssertEqual(WindowCloseBehavior.current(defaults: defaults), .hideToMenuBar)
+        XCTAssertEqual(WindowCloseBehavior.currentEffective(defaults: defaults), .hideToMenuBar)
+
+        // When menu bar icon is disabled, hideToMenuBar falls back to quitApp to prevent ghost app
+        XCTAssertEqual(
+            WindowCloseBehavior.effective(behavior: .hideToMenuBar, showMenuBarIcon: false),
+            .quitApp
+        )
+        defaults.set(false, forKey: WindowCloseBehavior.menuBarStorageKey)
+        XCTAssertEqual(WindowCloseBehavior.currentEffective(defaults: defaults), .quitApp)
+
+        // Explicit keepInDock and quitApp are preserved regardless of menu bar icon
+        XCTAssertEqual(
+            WindowCloseBehavior.effective(behavior: .keepInDock, showMenuBarIcon: false),
+            .keepInDock
+        )
+        defaults.set(WindowCloseBehavior.keepInDock.rawValue, forKey: WindowCloseBehavior.storageKey)
+        XCTAssertEqual(WindowCloseBehavior.currentEffective(defaults: defaults), .keepInDock)
+
+        // Start in background requires both startInBackground == true and menu bar icon enabled
+        XCTAssertFalse(WindowCloseBehavior.shouldStartInBackground(defaults: defaults))
+        defaults.set(true, forKey: WindowCloseBehavior.startInBackgroundStorageKey)
+        XCTAssertFalse(WindowCloseBehavior.shouldStartInBackground(defaults: defaults)) // menuBar is false
+        defaults.set(true, forKey: WindowCloseBehavior.menuBarStorageKey)
+        XCTAssertTrue(WindowCloseBehavior.shouldStartInBackground(defaults: defaults))
+    }
+
+    func testUpdateAutoPromptRules() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Fresh version with popup enabled -> should prompt
+        XCTAssertTrue(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: true,
+            skippedVersion: "",
+            snoozedUntil: nil,
+            promptedInSession: nil,
+            now: now
+        ))
+
+        // Popup disabled -> should not prompt
+        XCTAssertFalse(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: false,
+            skippedVersion: "",
+            snoozedUntil: nil,
+            promptedInSession: nil,
+            now: now
+        ))
+
+        // Same version skipped -> should not prompt; newer version -> should prompt
+        XCTAssertFalse(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: true,
+            skippedVersion: "0.7.4",
+            snoozedUntil: nil,
+            promptedInSession: nil,
+            now: now
+        ))
+        XCTAssertTrue(UpdateManager.shouldAutoPrompt(
+            version: "0.7.5",
+            showPopup: true,
+            skippedVersion: "0.7.4",
+            snoozedUntil: nil,
+            promptedInSession: nil,
+            now: now
+        ))
+
+        // Already prompted in this session -> should not prompt again
+        XCTAssertFalse(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: true,
+            skippedVersion: "",
+            snoozedUntil: nil,
+            promptedInSession: "0.7.4",
+            now: now
+        ))
+
+        // Active snooze -> should not prompt; expired snooze -> should prompt
+        XCTAssertFalse(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: true,
+            skippedVersion: "",
+            snoozedUntil: now.addingTimeInterval(3600),
+            promptedInSession: nil,
+            now: now
+        ))
+        XCTAssertTrue(UpdateManager.shouldAutoPrompt(
+            version: "0.7.4",
+            showPopup: true,
+            skippedVersion: "",
+            snoozedUntil: now.addingTimeInterval(-60),
+            promptedInSession: nil,
+            now: now
+        ))
+    }
 }

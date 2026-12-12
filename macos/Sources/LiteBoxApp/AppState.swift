@@ -17,6 +17,8 @@ struct RamSample: Identifiable {
 
 @MainActor
 final class AppState: ObservableObject {
+    static weak var shared: AppState?
+
     @Published var globalStatus: GlobalStatus = .empty
     @Published var runtimeReport: RuntimeReport?
     @Published var selection: SidebarSelection? = .overview {
@@ -53,6 +55,7 @@ final class AppState: ObservableObject {
     private var terminateObserver: NSObjectProtocol?
 
     init() {
+        Self.shared = self
         startPolling()
         activeObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
